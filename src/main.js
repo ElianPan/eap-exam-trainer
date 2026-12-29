@@ -909,13 +909,13 @@ function renderHeader() {
   const mCnt = Object.keys(state.mistakes).length;
 
   const authBtn = !isCloudEnabled
-    ? `<span class="badge badge-muted">本地离线模式</span>`
+    ? `<span class="badge badge-muted">本地<span class="mobile-hide">离线模式</span></span>`
     : state.user
-    ? `<div class="row-gap">
-         <span class="badge badge-muted">${esc(state.user.displayName || state.user.email || '已登录')}</span>
+    ? `<div class="row-gap" style="flex-wrap:nowrap;">
+         <span class="badge badge-muted mobile-hide">${esc(state.user.displayName || state.user.email || '已登录')}</span>
          <button class="btn btn-sm" data-action="signout">退出</button>
        </div>`
-    : `<button class="btn btn-primary btn-sm" data-action="signin">Google 登录同步错题</button>`;
+    : `<button class="btn btn-primary btn-sm" data-action="signin"><span class="mobile-hide">Google </span>登录<span class="mobile-hide">同步错题</span></button>`;
 
   const standaloneLink = isCloudEnabled && (isEmbeddedPreview() || state.authNotice?.showStandaloneLink)
     ? `<a class="btn btn-sm btn-soft" href="${esc(getStandaloneUrl())}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>`
@@ -937,16 +937,17 @@ function renderHeader() {
 
   return `
     <header class="card stack">
-      <div class="row-between">
-        <div>
-          <div class="row-gap" style="margin-bottom:4px;">
+      <div class="row-between header-top">
+        <div style="min-width:0;flex:1;">
+          <div class="row-gap mobile-hide" style="margin-bottom:4px;">
             <span class="badge">前 70% 客观单选 + 100% 全卷背诵</span>
             <span class="badge badge-muted">${TOTAL_COUNT} 题刷题 · ${MEMO_TOTAL} 条开背清单</span>
           </div>
-          <h1 class="title">学术英语 · Part I–VI 刷题与直接开背</h1>
-          <p class="subtitle">I 释义(15%) · II 非同义(10%) · III 搭配(15%) · IV 阅读(30%) · V 改写(15%) · VI 摘要(15%)</p>
+          <h1 class="title">学术英语 · Part I–VI 冲刺</h1>
+          <p class="subtitle mobile-hide">I 释义(15%) · II 非同义(10%) · III 搭配(15%) · IV 阅读(30%) · V 改写(15%) · VI 摘要(15%)</p>
         </div>
-        <div class="row-gap">
+        <div class="row-gap" style="flex-wrap:nowrap;flex-shrink:0;">
+          <span class="badge badge-muted mono mobile-only">${accStr}</span>
           <button class="btn btn-sm" data-action="toggle-theme" aria-label="切换深浅色">${state.theme === 'dark' ? '浅色' : '深色'}</button>
           ${authBtn}
         </div>
@@ -958,12 +959,12 @@ function renderHeader() {
       <div class="row-between">
         <nav class="tabs" role="tablist">
           <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill">专项刷题</button>
-          <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分限时模考</button>
+          <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分模考</button>
           <button class="tab-btn ${state.mode === 'memo' ? 'active' : ''}" data-mode="memo">直接开背 (${memoMasteredCount()}/${MEMO_TOTAL})</button>
-          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题急救本 (${mCnt})</button>
-          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">成绩预测与记录</button>
+          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题本 (${mCnt})</button>
+          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">统计</button>
         </nav>
-        <div class="kpi-strip">
+        <div class="kpi-strip mobile-hide">
           <div class="kpi-box"><div class="kpi-lbl">${isCloudEnabled ? '云端正确率' : '累计正确率'}</div><div class="kpi-val">${accStr}</div></div>
           <div class="kpi-box"><div class="kpi-lbl">待清错题</div><div class="kpi-val" style="color:var(--error)">${mCnt}</div></div>
         </div>
@@ -1048,16 +1049,12 @@ function renderDrill() {
 
     return `
       <section class="card stack-lg">
-        <div class="row-between">
-          <div class="row-gap">${partBtns}</div>
-        </div>
-        <div class="row-between">
-          <div class="row-gap">${pTabs}</div>
-          <div class="row-gap">
-            <button class="btn btn-sm ${state.readingShowZh ? 'btn-soft' : ''}" data-action="toggle-reading-zh">${state.readingShowZh ? '隐藏原文翻译' : '显示原文翻译'}</button>
-            <button class="btn btn-sm" data-action="toggle-passage">${state.readingShowPassageMobile ? '收起原文' : '展开原文'}</button>
-            <button class="btn btn-sm" data-action="reset-passage">重做本篇</button>
-          </div>
+        <div class="scroll-row">${partBtns}</div>
+        <div class="scroll-row">
+          ${pTabs}
+          <button class="btn btn-sm ${state.readingShowZh ? 'btn-soft' : ''}" data-action="toggle-reading-zh">${state.readingShowZh ? '隐藏原文翻译' : '显示原文翻译'}</button>
+          <button class="btn btn-sm" data-action="toggle-passage">${state.readingShowPassageMobile ? '收起原文' : '展开原文'}</button>
+          <button class="btn btn-sm" data-action="reset-passage">重做本篇</button>
         </div>
         <div class="reading-grid">
           <article class="subcard sticky-passage ${state.readingShowPassageMobile ? '' : 'hide-passage'}" style="${state.readingShowPassageMobile ? '' : 'display:none;'}">
@@ -1083,73 +1080,73 @@ function renderDrill() {
   const isSavedMistake = !!state.mistakes[q.id];
 
   return `
-    <section class="card stack-lg">
+    <section class="card stack-lg one-screen-card">
+      <div class="scroll-row">${partBtns}</div>
+
       <div class="row-between">
-        <div class="row-gap">${partBtns}</div>
         <div class="row-gap">
           <select class="select-box" id="drill-filter-sel">${filterOpts}</select>
           <button class="btn btn-sm" data-action="drill-reshuffle">重排</button>
         </div>
-      </div>
-
-      <div class="row-between muted">
-        <div class="row-gap">
-          <span class="badge badge-muted">${esc(q.meta)}</span>
-          <span class="mono">${(state.drillIdx % state.drillQueue.length) + 1} / ${state.drillQueue.length}</span>
+        <div class="row-gap muted mono">
+          <span>${(state.drillIdx % state.drillQueue.length) + 1}/${state.drillQueue.length}</span>
+          <span>连对 ${state.drillStreak}</span>
         </div>
-        <span class="mono">连对 ${state.drillStreak}</span>
       </div>
 
-      <div class="subcard stack">
-        <div class="row-between">
-          <span class="muted">${esc(q.instruction)}</span>
-          ${q.clue ? `<button class="btn btn-sm" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
+      <div class="one-screen-body">
+        <div class="subcard stack">
+          <div class="row-between">
+            <span class="badge badge-muted">${esc(q.meta)}</span>
+            ${q.clue ? `<button class="btn btn-sm" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
+          </div>
+          <div class="muted mobile-hide">${esc(q.instruction)}</div>
+          <div class="prompt-text">${esc(q.prompt)}</div>
+          ${done ? renderPromptZh(q.promptZh) : ''}
+          ${q.clue && state.drillShowHint ? `<div class="muted">语境提示：<strong>${esc(q.clue)}</strong></div>` : ''}
         </div>
-        <div class="prompt-text">${esc(q.prompt)}</div>
-        ${done ? renderPromptZh(q.promptZh) : ''}
-        ${q.clue && state.drillShowHint ? `<div class="muted">语境提示：<strong>${esc(q.clue)}</strong></div>` : ''}
+
+        <div class="opt-grid">
+          ${q.options
+            .map((o, i) => {
+              let cls = 'opt-btn';
+              if (done) {
+                if (o === q.answer) cls += ' correct';
+                else if (o === state.drillSelected) cls += ' wrong';
+              }
+              return `<button class="${cls}" data-dopt="${esc(o)}" data-didx="${i}" ${done ? 'disabled' : ''}>
+                <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
+                <span>${esc(o)}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+
+        ${
+          done
+            ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+                 <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
+                 ${
+                   !ok
+                     ? canPersistPersonalData()
+                       ? `<div class="muted" style="margin-top:6px;">${
+                           isSavedMistake
+                             ? isCloudEnabled
+                               ? '✓ 已自动收录至你的云端错题本'
+                               : '✓ 已自动收录至本地错题本'
+                             : '正在保存错题…'
+                         }</div>`
+                       : `<div style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-action="save-current-mistake">使用 Google 登录并收藏到错题本</button></div>`
+                     : ''
+                 }
+               </div>`
+            : ''
+        }
       </div>
 
-      <div class="opt-grid">
-        ${q.options
-          .map((o, i) => {
-            let cls = 'opt-btn';
-            if (done) {
-              if (o === q.answer) cls += ' correct';
-              else if (o === state.drillSelected) cls += ' wrong';
-            }
-            return `<button class="${cls}" data-dopt="${esc(o)}" data-didx="${i}" ${done ? 'disabled' : ''}>
-              <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
-              <span>${esc(o)}</span>
-            </button>`;
-          })
-          .join('')}
-      </div>
-
-      ${
-        done
-          ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
-               <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
-               ${
-                 !ok
-                   ? canPersistPersonalData()
-                     ? `<div class="muted" style="margin-top:6px;">${
-                         isSavedMistake
-                           ? isCloudEnabled
-                             ? '✓ 已自动收录至你的云端错题本'
-                             : '✓ 已自动收录至本地错题本'
-                           : '正在保存错题…'
-                       }</div>`
-                     : `<div style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-action="save-current-mistake">使用 Google 登录并收藏到错题本</button></div>`
-                   : ''
-               }
-             </div>`
-          : ''
-      }
-
-      <div class="row-between">
+      <div class="row-between one-screen-footer">
         <button class="btn" data-action="drill-prev">← 上一题</button>
-        <button class="btn btn-primary" data-action="drill-next">下一题 →</button>
+        <button class="btn btn-primary" style="flex:1;max-width:220px;" data-action="drill-next">下一题 →</button>
       </div>
     </section>
   `;
@@ -1162,6 +1159,7 @@ function renderMock() {
   const chosen = m.answers[m.idx];
   const ms = m.maxScores;
   const off = m.secOffsets;
+  const isOneScreenMock = !cur.passage && !m.submitted;
 
   const resultHtml = m.submitted && m.result
     ? `<div class="subcard stack" style="border-color:var(--primary);">
@@ -1245,17 +1243,22 @@ function renderMock() {
   ].join('');
 
   return `
-    <section class="card stack-lg">
+    <section class="card stack-lg ${isOneScreenMock ? 'one-screen-card' : ''}">
       <div class="row-between">
-        <div>
+        <div class="mobile-hide">
           <h2 style="margin:0;font-size:16px;">全真 ${ms.total} 分客观单选限时模考（${m.questions.length} 题）</h2>
           <div class="muted">Part I (${ms.s1}×1) + Part II (${ms.s2}×1) + Part III (${ms.s3}×1) + Part IV (${ms.s4 / 2}×2)</div>
         </div>
-        <div class="row-gap">
-          <span class="timer-pill" id="mock-timer-val">${fmtClock(m.secsLeft)}</span>
-          <button class="btn btn-sm" data-action="mock-pause">${m.running ? '暂停' : '继续'}</button>
-          <button class="btn btn-sm" data-action="mock-new">换新卷</button>
-          <button class="btn btn-primary btn-sm" data-action="mock-submit" ${m.submitted ? 'disabled' : ''}>交卷打分</button>
+        <div class="row-gap mobile-spread">
+          <div class="row-gap">
+            <span class="timer-pill" id="mock-timer-val">${fmtClock(m.secsLeft)}</span>
+            <span class="muted mono mobile-only">${Object.keys(m.answers).length}/${m.questions.length}</span>
+          </div>
+          <div class="row-gap">
+            <button class="btn btn-sm" data-action="mock-pause">${m.running ? '暂停' : '继续'}</button>
+            <button class="btn btn-sm" data-action="mock-new">换新卷</button>
+            <button class="btn btn-primary btn-sm" data-action="mock-submit" ${m.submitted ? 'disabled' : ''}>交卷</button>
+          </div>
         </div>
       </div>
 
@@ -1263,37 +1266,39 @@ function renderMock() {
 
       <div class="stack">
         <div class="row-between">
-          <div class="row-gap">${secButtons}</div>
-          <span class="muted mono">已答 ${Object.keys(m.answers).length} / ${m.questions.length}</span>
+          <div class="scroll-row">${secButtons}</div>
+          <span class="muted mono mobile-hide">已答 ${Object.keys(m.answers).length} / ${m.questions.length}</span>
         </div>
         <div class="nav-dots">${dotsHtml}</div>
       </div>
 
-      ${passageHtml}
+      <div class="one-screen-body">
+        ${passageHtml}
 
-      <div class="subcard stack">
-        <div class="row-between muted">
-          <span>第 ${m.idx + 1} / ${m.questions.length} 题 · ${esc(cur.meta)}</span>
-          <span class="mono"><strong>${cur.pts} 分</strong></span>
+        <div class="subcard stack">
+          <div class="row-between muted">
+            <span>第 ${m.idx + 1}/${m.questions.length} 题 · ${esc(cur.meta)}</span>
+            <span class="mono"><strong>${cur.pts} 分</strong></span>
+          </div>
+          <div class="muted mobile-hide">${esc(cur.instruction)}</div>
+          <div class="prompt-text">${esc(cur.prompt)}</div>
+          ${m.submitted ? renderPromptZh(cur.promptZh) : ''}
         </div>
-        <div class="muted">${esc(cur.instruction)}</div>
-        <div class="prompt-text">${esc(cur.prompt)}</div>
-        ${m.submitted ? renderPromptZh(cur.promptZh) : ''}
+
+        <div class="opt-grid">${optsHtml}</div>
+
+        ${
+          m.submitted
+            ? `<div class="feedback ${chosen === cur.answer ? 'ok' : 'bad'}">
+                 <strong>${chosen === cur.answer ? `✓ 正确 (+${cur.pts}分)` : `✗ 错误（你的选择：${esc(chosen || '未作答')}）`}</strong> · ${esc(cur.explain)}
+               </div>`
+            : ''
+        }
       </div>
 
-      <div class="opt-grid">${optsHtml}</div>
-
-      ${
-        m.submitted
-          ? `<div class="feedback ${chosen === cur.answer ? 'ok' : 'bad'}">
-               <strong>${chosen === cur.answer ? `✓ 正确 (+${cur.pts}分)` : `✗ 错误（你的选择：${esc(chosen || '未作答')}）`}</strong> · ${esc(cur.explain)}
-             </div>`
-          : ''
-      }
-
-      <div class="row-between">
+      <div class="row-between one-screen-footer">
         <button class="btn" data-action="mock-prev">← 上一题</button>
-        <button class="btn" data-action="mock-flag">${m.flags[m.idx] ? '⚑ 已标记' : '⚑ 标记待查'}</button>
+        <button class="btn" data-action="mock-flag">${m.flags[m.idx] ? '⚑ 已标记' : '⚑ 标记'}</button>
         <button class="btn btn-primary" data-action="mock-next">下一题 →</button>
       </div>
     </section>
@@ -1552,10 +1557,10 @@ function updateMemoCountersInPlace() {
   if (navBtn) navBtn.textContent = `直接开背 (${totalDone}/${MEMO_TOTAL})`;
 
   const totalBadge = document.getElementById('memo-total-badge');
-  if (totalBadge) totalBadge.textContent = `总进度 ${totalDone} / ${MEMO_TOTAL} (${pct}%)`;
+  if (totalBadge) totalBadge.textContent = `${totalDone}/${MEMO_TOTAL} (${pct}%)`;
 
   const dailyBadge = document.getElementById('memo-daily-badge');
-  if (dailyBadge) dailyBadge.textContent = `🔥 今日已背 ${state.memo.daily.count} 条`;
+  if (dailyBadge) dailyBadge.textContent = `🔥 今日 ${state.memo.daily.count} 条`;
 
   const totalBar = document.getElementById('memo-total-bar');
   if (totalBar) totalBar.style.width = `${pct}%`;
@@ -1778,13 +1783,13 @@ function renderMemoFlashcardHtml() {
   return `
     <div class="row-between muted">
       <div class="row-gap">
-        <span class="badge mono">本轮剩余 ${q.length} 张</span>
-        <span class="badge badge-muted mono">本轮已背 ${state.memo.fcSessionDone} 张</span>
+        <span class="badge mono">剩 ${q.length} 张</span>
+        <span class="badge badge-muted mono">已背 ${state.memo.fcSessionDone}</span>
         ${state.memo.fcSwap ? '<span class="badge badge-muted">反→正</span>' : ''}
-        ${entry._retry ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">回炉巩固</span>' : ''}
-        ${state.memo.fcAutoPlay ? '<span class="badge" style="background:var(--primary-soft);color:var(--primary);">🎧 连播中</span>' : ''}
+        ${entry._retry ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">回炉</span>' : ''}
+        ${state.memo.fcAutoPlay ? '<span class="badge" style="background:var(--primary-soft);color:var(--primary);">🎧 连播</span>' : ''}
       </div>
-      <span class="muted">点卡翻面 · 左滑重来 / 右滑已背会</span>
+      <span class="muted">左滑重来 / 右滑已背会</span>
     </div>
 
     <div class="fc-stage ${flipped ? 'flipped' : ''}" id="fc-stage" data-fc-action="flip">
@@ -1813,17 +1818,19 @@ function renderMemoFlashcardHtml() {
 
     <div class="fc-swipe-hint" id="fc-swipe-hint"></div>
 
-    ${
-      flipped
-        ? `<div class="fc-actions">
-             <button class="btn btn-warn" data-fc-action="retry">← 还没熟 · 稍后重来</button>
-             <button class="btn btn-success" data-fc-action="known">✓ 已背会 · 下一张 →</button>
-           </div>`
-        : `<div class="row-between">
-             <button class="btn" data-fc-action="skip">跳过看下一张</button>
-             <button class="btn btn-primary" style="flex:1;max-width:260px;" data-fc-action="flip">翻开答案</button>
-           </div>`
-    }
+    <div class="one-screen-footer">
+      ${
+        flipped
+          ? `<div class="fc-actions">
+               <button class="btn btn-warn" data-fc-action="retry">← 还没熟 · 重来</button>
+               <button class="btn btn-success" data-fc-action="known">✓ 已背会 · 下一张</button>
+             </div>`
+          : `<div class="row-between">
+               <button class="btn" data-fc-action="skip">跳过</button>
+               <button class="btn btn-primary" style="flex:1;max-width:260px;" data-fc-action="flip">翻开答案</button>
+             </div>`
+      }
+    </div>
   `;
 }
 
@@ -1918,22 +1925,22 @@ function renderMemo() {
         : sec?.shortLabel || '';
 
     return `
-      <section class="card stack-lg">
+      <section class="card stack-lg one-screen-card">
         <div class="zen-topbar">
           <div class="row-gap">
-            <button class="btn btn-sm" data-action="memo-zen">← 退出沉浸</button>
+            <button class="btn btn-sm" data-action="memo-zen">← 退出</button>
             <span class="badge badge-muted">${esc(scopeLabel)}</span>
-            <span class="badge mono" id="memo-daily-badge">🔥 今日已背 ${state.memo.daily.count} 条</span>
+            <span class="badge mono" id="memo-daily-badge">🔥 今日 ${state.memo.daily.count}</span>
           </div>
           <div class="row-gap">
             <button class="btn btn-sm ${state.memo.fcAutoPlay ? 'btn-playing' : ''}" data-action="memo-fc-autoplay">
-              ${state.memo.fcAutoPlay ? '⏹ 停止连播' : '🎧 连播'}
+              ${state.memo.fcAutoPlay ? '⏹ 停播' : '🎧 连播'}
             </button>
-            <button class="btn btn-sm" data-action="memo-rate">语速 ${rateLabel}</button>
-            <button class="btn btn-sm ${state.memo.fcSwap ? 'btn-soft' : ''}" data-action="memo-fc-swap">🔁 互换</button>
+            <button class="btn btn-sm" data-action="memo-rate">${rateLabel}</button>
+            <button class="btn btn-sm ${state.memo.fcSwap ? 'btn-soft' : ''}" data-action="memo-fc-swap">🔁</button>
           </div>
         </div>
-        <div id="memo-list-root" class="stack-lg">${renderMemoListHtml()}</div>
+        <div id="memo-list-root" class="stack-lg fc-root">${renderMemoListHtml()}</div>
       </section>
     `;
   }
@@ -1952,7 +1959,7 @@ function renderMemo() {
 
   const subGroupHtml =
     sec && sec.id !== '__starred__' && sec.groups.length > 1 && (isCardMode || !state.memo.query.trim())
-      ? `<div class="memo-subtabs">
+      ? `<div class="memo-subtabs scroll-row">
            <button class="pill ${state.memo.grpId === 'all' ? 'active' : ''}" data-memo-grp="all">全部 (${memoMasteredCount(sec.id)}/${memoSectionTotal(sec)})</button>
            ${sec.groups
              .map(
@@ -1964,30 +1971,26 @@ function renderMemo() {
       : '';
 
   const controlsHtml = isCardMode
-    ? `<div class="row-between">
-         <div class="row-gap">
-           <button class="btn btn-sm ${state.memo.fcBatchSize === 15 ? 'btn-soft' : ''}" data-action="memo-fc-batch">
-             ${state.memo.fcBatchSize === 15 ? '🎯 每次 15 张' : '🎯 全部未背'}
-           </button>
-           <button class="btn btn-sm ${state.memo.fcShuffle ? 'btn-soft' : ''}" data-action="memo-fc-shuffle">
-             ${state.memo.fcShuffle ? '乱序' : '顺序'}
-           </button>
-           <button class="btn btn-sm ${state.memo.fcSwap ? 'btn-soft' : ''}" data-action="memo-fc-swap">
-             ${state.memo.fcSwap ? '🔁 反→正' : '🔁 正→反'}
-           </button>
-           <button class="btn btn-sm ${state.memo.fcAutoSpeak ? 'btn-soft' : ''}" data-action="memo-fc-autospeak">
-             ${state.memo.fcAutoSpeak ? '🔊 自动读：开' : '🔊 自动读：关'}
-           </button>
-           <button class="btn btn-sm" data-action="memo-rate">语速 ${rateLabel}</button>
-           <button class="btn btn-sm ${state.memo.fcAutoPlay ? 'btn-playing' : ''}" data-action="memo-fc-autoplay">
-             ${state.memo.fcAutoPlay ? '⏹ 停止连播' : '🎧 磨耳朵连播'}
-           </button>
-         </div>
-         <div class="row-gap">
-           <button class="btn btn-sm btn-soft" data-action="memo-zen">🧘 沉浸全屏</button>
-           <button class="btn btn-sm" data-action="memo-fc-review-all">重刷本组</button>
-           <button class="btn btn-sm" data-action="memo-reset-sec">重置本节</button>
-         </div>
+    ? `<div class="scroll-row">
+         <button class="btn btn-sm btn-soft" data-action="memo-zen">🧘 沉浸</button>
+         <button class="btn btn-sm ${state.memo.fcBatchSize === 15 ? 'btn-soft' : ''}" data-action="memo-fc-batch">
+           ${state.memo.fcBatchSize === 15 ? '🎯 每次15张' : '🎯 全部未背'}
+         </button>
+         <button class="btn btn-sm ${state.memo.fcAutoPlay ? 'btn-playing' : ''}" data-action="memo-fc-autoplay">
+           ${state.memo.fcAutoPlay ? '⏹ 停止连播' : '🎧 连播'}
+         </button>
+         <button class="btn btn-sm ${state.memo.fcAutoSpeak ? 'btn-soft' : ''}" data-action="memo-fc-autospeak">
+           ${state.memo.fcAutoSpeak ? '🔊 自动读:开' : '🔊 自动读:关'}
+         </button>
+         <button class="btn btn-sm" data-action="memo-rate">语速 ${rateLabel}</button>
+         <button class="btn btn-sm ${state.memo.fcShuffle ? 'btn-soft' : ''}" data-action="memo-fc-shuffle">
+           ${state.memo.fcShuffle ? '乱序' : '顺序'}
+         </button>
+         <button class="btn btn-sm ${state.memo.fcSwap ? 'btn-soft' : ''}" data-action="memo-fc-swap">
+           ${state.memo.fcSwap ? '🔁 反→正' : '🔁 正→反'}
+         </button>
+         <button class="btn btn-sm" data-action="memo-fc-review-all">重刷本组</button>
+         <button class="btn btn-sm" data-action="memo-reset-sec">重置本节</button>
        </div>`
     : `<div class="row-between">
          <div class="memo-search-wrap">
@@ -2000,7 +2003,7 @@ function renderMemo() {
            />
            <button class="btn btn-sm" id="memo-clear-search" style="${state.memo.query ? '' : 'display:none;'}">清空</button>
          </div>
-         <div class="row-gap">
+         <div class="scroll-row">
            <button class="btn btn-sm ${state.memo.hideAnswer ? 'btn-soft' : ''}" data-action="memo-toggle-hide">
              ${state.memo.hideAnswer ? '遮挡自测：开' : '遮挡自测：关'}
            </button>
@@ -2020,27 +2023,31 @@ function renderMemo() {
        </div>`;
 
   return `
-    <section class="card stack-lg">
+    <section class="card stack-lg ${isCardMode ? 'one-screen-card' : ''}">
       <div class="row-between">
-        <div>
+        <div class="mobile-hide">
           <h2 style="margin:0;font-size:16px;">${esc(MEMO.title)}</h2>
           <div class="muted">${esc(MEMO.subtitle)}</div>
         </div>
-        <div class="row-gap">
-          <span class="badge mono" id="memo-daily-badge">🔥 今日已背 ${state.memo.daily.count} 条</span>
-          <span class="badge badge-muted mono" id="memo-total-badge">总进度 ${totalDone} / ${MEMO_TOTAL} (${pct}%)</span>
-          <button class="pill ${!isCardMode ? 'active' : ''}" data-memo-view="list">清单浏览</button>
-          <button class="pill ${isCardMode ? 'active' : ''}" data-memo-view="card">⚡ 闪卡专注</button>
+        <div class="row-gap mobile-spread">
+          <div class="row-gap">
+            <span class="badge mono" id="memo-daily-badge">🔥 今日 ${state.memo.daily.count} 条</span>
+            <span class="badge badge-muted mono" id="memo-total-badge">${totalDone}/${MEMO_TOTAL} (${pct}%)</span>
+          </div>
+          <div class="row-gap">
+            <button class="pill ${!isCardMode ? 'active' : ''}" data-memo-view="list">清单</button>
+            <button class="pill ${isCardMode ? 'active' : ''}" data-memo-view="card">⚡ 闪卡</button>
+          </div>
         </div>
       </div>
 
       <div class="bar-track"><div class="bar-fill" id="memo-total-bar" style="width:${pct}%"></div></div>
 
-      <div class="row-gap">${secTabs}</div>
+      <div class="scroll-row">${secTabs}</div>
       ${subGroupHtml}
       ${controlsHtml}
 
-      <div id="memo-list-root" class="stack-lg">${renderMemoListHtml()}</div>
+      <div id="memo-list-root" class="stack-lg ${isCardMode ? 'fc-root' : ''}">${renderMemoListHtml()}</div>
     </section>
   `;
 }
@@ -2285,7 +2292,14 @@ function render() {
   const root = document.getElementById('app');
   if (!root) return;
   const zenActive = state.mode === 'memo' && state.memo.viewMode === 'card' && state.memo.zenMode;
+  const curMockQ = state.mock.questions[state.mock.idx];
+  const oneScreenActive =
+    (state.mode === 'drill' && state.drillPart !== 'p4') ||
+    (state.mode === 'memo' && state.memo.viewMode === 'card') ||
+    (state.mode === 'mock' && !!curMockQ && !curMockQ.passage && !state.mock.submitted);
+
   document.body.classList.toggle('zen-mode', zenActive);
+  document.body.classList.toggle('one-screen-mode', oneScreenActive);
 
   let body = '';
   if (state.mode === 'drill') body = renderDrill();
@@ -2296,6 +2310,15 @@ function render() {
 
   root.innerHTML = `<div class="wrap">${renderHeader()}${body}</div>`;
   bindEvents();
+
+  // Keep active horizontal pill / mock question dot visible on mobile screens
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.scroll-row .active, .tabs .active, .nav-dots .current').forEach((el) => {
+      try {
+        el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      } catch {}
+    });
+  });
 }
 
 function bindEvents() {
