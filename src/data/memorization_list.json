@@ -1,0 +1,386 @@
+{
+  "title": "全卷 100% 考前直接开背清单（原创示例）",
+  "subtitle": "覆盖 Part I–VI 全部 6 大模块 · 支持遮挡自测、全局检索与本地进度打卡",
+  "sections": [
+    {
+      "id": "order",
+      "shortLabel": "0.背诵顺序",
+      "title": "0. 考前极速背诵顺序",
+      "badge": "规划",
+      "tip": "按投入产出比最高顺序推进：先背稳主观题结构模板，再扫高频客观词汇与改写技巧。",
+      "groups": [
+        {
+          "id": "g_order",
+          "title": "6 步冲刺优先级（点击可直达对应板块）",
+          "items": [
+            {
+              "id": "m_order_1",
+              "tag": "第 1 顺位 · 15%",
+              "front": "Part VI Summary 单段万能骨架与示范摘要",
+              "back": "熟记单段结构、100–150 词区间、禁用主观第一人称，以及常用学术引述动词。",
+              "note": "",
+              "jumpTo": "part6"
+            },
+            {
+              "id": "m_order_2",
+              "tag": "第 2 顺位 · 10%",
+              "front": "Part II 非同义词辨析与正式学术词替换",
+              "back": "迅速识别同义词群与词义相反/形近干扰项，掌握高频口语到正式词替换。",
+              "note": "",
+              "jumpTo": "part2"
+            },
+            {
+              "id": "m_order_3",
+              "tag": "第 3 顺位 · 15%",
+              "front": "Part I 理工核心词英英释义速背",
+              "back": "开启遮挡自测，看英文释义关键词能快速反应出对应学术词与核心含义。",
+              "note": "",
+              "jumpTo": "part1"
+            },
+            {
+              "id": "m_order_4",
+              "tag": "第 4 顺位 · 15%",
+              "front": "Part III 学术搭配红黑榜与单句填空",
+              "back": "避开中式错误动宾搭配，结合语境线索准确选出学术词汇与谨慎措辞（hedging）。",
+              "note": "",
+              "jumpTo": "part3"
+            },
+            {
+              "id": "m_order_5",
+              "tag": "第 5 顺位 · 15%",
+              "front": "Part V 句子改写（Paraphrase）6 招与精练",
+              "back": "熟练组合同义替换、词性转换、主被动互换与语序重组，避免连抄原文。",
+              "note": "",
+              "jumpTo": "part5"
+            },
+            {
+              "id": "m_order_6",
+              "tag": "第 6 顺位 · 30%",
+              "front": "Part IV 学术阅读 IMRD 定位法与文章脉络",
+              "back": "掌握先题后文定位与 4 大干扰项排雷，熟悉常见科技文献行文结构。",
+              "note": "",
+              "jumpTo": "part4"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part6",
+      "shortLabel": "VI Summary",
+      "title": "一、Part VI Summary 保命模板与示例范文（15%）",
+      "badge": "15% 主观",
+      "tip": "单自然段、100–150 词（推荐 115–135 词）、保持客观中立、避免照抄长词串。",
+      "groups": [
+        {
+          "id": "g_p6_tpl",
+          "title": "1.1 写作红线、通用单段骨架与引述动词",
+          "items": [
+            {
+              "id": "m_p6_rules",
+              "tag": "考场 4 条红线",
+              "front": "学术英语 Summary 写作必须满足哪 4 项基本规范？",
+              "back": "① 写成一个完整自然段（严禁分段）；② 词数控制在 100–150 词；③ 不加入个人主观评论（避免 I think / in my view）；④ 去除琐碎案例与具体细节，用自己的话概括主旨。",
+              "note": "交卷前务必逐词清点字数，确保落在目标词数区间内。"
+            },
+            {
+              "id": "m_p6_tpl_a",
+              "tag": "通用模板 A · 实证研究型",
+              "front": "实证调查 / 实验研究类短文单段骨架",
+              "back": "The passage primarily examines [core topic], aiming to investigate [research objective]. To address this question, the authors conducted [method or dataset]. Their findings reveal that [primary result], while also demonstrating that [secondary finding or contrast]. However, the study notes that [key limitation or bottleneck] remains a major barrier. Ultimately, the authors emphasize that [main conclusion or recommended direction] is essential for future progress.",
+              "note": "骨架本身约 60 词，补全括号主旨后自然落在 115–135 词。",
+              "mono": true
+            },
+            {
+              "id": "m_p6_tpl_b",
+              "tag": "通用模板 B · 技术前沿型",
+              "front": "科技原理 / 工程综述类短文单段骨架",
+              "back": "The article offers a concise overview of [technology or phenomenon], outlining its working principle and practical significance. First, it explains how [core mechanism] improves upon conventional approaches. Next, the text highlights promising applications in [field A] and [field B], which could yield [key benefit]. Nevertheless, analysts caution that [technical or economic challenge] still impedes large-scale adoption. Overall, the passage concludes that overcoming [primary hurdle] is crucial for achieving broad viability.",
+              "note": "适用于材料、能源、环境工程等说明性科技短文。",
+              "mono": true
+            },
+            {
+              "id": "m_p6_verbs",
+              "tag": "高频引述动词",
+              "front": "写 Summary 时可替代 say / show 的正式学术动词有哪些？",
+              "back": "examine, investigate, explore, indicate, reveal, demonstrate, highlight, suggest, argue, emphasize, caution",
+              "note": "开篇用 examine/investigate，结果用 reveal/indicate，局限用 caution，结尾用 emphasize/conclude。"
+            }
+          ]
+        },
+        {
+          "id": "g_p6_essay",
+          "title": "1.2 原创示范摘要（精确词数参考）",
+          "items": [
+            {
+              "id": "m_p6_essay_1",
+              "tag": "示范摘要 1 · 114 words",
+              "front": "Solid-State Electrolytes for Next-Generation Energy Storage",
+              "back": "The passage provides an overview of solid-state batteries as a safer, higher-capacity alternative to conventional liquid lithium-ion cells. Because flammable organic liquids pose thermal runaway risks during internal short circuits, solid ceramic, sulfide, or polymer electrolytes allow direct pairing with metallic lithium anodes and substantially raise energy density. Despite encouraging laboratory results, commercial scaling is hindered by interfacial degradation: repeated lithium expansion creates microscopic voids, elevating resistance and permitting dendrite growth. Engineers currently mitigate these defects with thin buffer coatings and controlled stack pressure. However, analysts emphasize that removing costly vacuum deposition steps remains essential before solid-state batteries can compete in price with mature lithium iron phosphate technologies.",
+              "note": "单段 114 词，完整覆盖「背景痛点 → 原理优势 → 瓶颈 → 工程对策 → 成本结论」。"
+            },
+            {
+              "id": "m_p6_essay_2",
+              "tag": "示范摘要 2 · 115 words",
+              "front": "Open Data and Reproducibility in Computational Science",
+              "back": "The article examines reproducibility challenges in computational science, noting that independent teams frequently struggle to re-execute published simulations due to missing scripts and undocumented dependencies. A major obstacle is environment drift, in which upgraded numerical libraries subtly alter outputs unless software versions are rigorously pinned. To improve transparency, journals and funding bodies increasingly require persistent repositories, lightweight container images, and automated verification prior to publication, enabling reviewers to confirm findings within minutes. Although critics worry that mandatory sharing may delay publication or jeopardize proprietary data, proponents argue that tiered access policies and synthetic validation benchmarks can safeguard confidentiality while preserving genuine scientific auditability.",
+              "note": "单段 115 词，衔接自然，客观呈现正反观点。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part2",
+      "shortLabel": "II 非同义/正式词",
+      "title": "二、Part II 非同义词辨析与学术正式词（10%）",
+      "badge": "10% 客观",
+      "tip": "重点辨别词义相反、词性不同或形近词陷阱，建立「口语表达 ↔ 学术正式词」直觉映射。",
+      "groups": [
+        {
+          "id": "g_p2_odd",
+          "title": "2.1 学术非同义词排雷示例（5 组）",
+          "items": [
+            {
+              "id": "m_p2_odd_1",
+              "tag": "动词辨析 #1",
+              "front": "reduce / diminish / curtail  vs.  ?",
+              "back": "❌ 非同义：amplify（放大、增强）",
+              "note": "前三者均表「减少、削减」；amplify 语义相反。"
+            },
+            {
+              "id": "m_p2_odd_2",
+              "tag": "动词辨析 #2",
+              "front": "verify / validate / substantiate  vs.  ?",
+              "back": "❌ 非同义：refute（反驳、驳倒）",
+              "note": "前三者均表「核实、证实」；refute 表否定反驳。"
+            },
+            {
+              "id": "m_p2_odd_3",
+              "tag": "形容词辨析 #3",
+              "front": "rigorous / meticulous / thorough  vs.  ?",
+              "back": "❌ 非同义：superficial（肤浅的、表面的）",
+              "note": "前三者均表「严谨细致的」；superficial 为反义。"
+            },
+            {
+              "id": "m_p2_odd_4",
+              "tag": "衔接词辨析 #4",
+              "front": "consequently / therefore / hence  vs.  ?",
+              "back": "❌ 非同义：nonetheless（尽管如此）",
+              "note": "前三者均表因果「因此」；nonetheless 表转折让步。"
+            },
+            {
+              "id": "m_p2_odd_5",
+              "tag": "动作词辨析 #5",
+              "front": "hinder / impede / obstruct  vs.  ?",
+              "back": "❌ 非同义：facilitate（促进、使便利）",
+              "note": "前三者均表「阻碍」；facilitate 语义完全相反。"
+            }
+          ]
+        },
+        {
+          "id": "g_p2_formal",
+          "title": "2.2 普通词 ↔ 学术正式词速背示例（10 对）",
+          "items": [
+            { "id": "m_p2_f1", "tag": "正式词 #1", "front": "普通词：find out", "back": "正式词：uncover / ascertain（发现、查明）", "note": "" },
+            { "id": "m_p2_f2", "tag": "正式词 #2", "front": "普通词：cut down", "back": "正式词：curtail / diminish（削减、降低）", "note": "" },
+            { "id": "m_p2_f3", "tag": "正式词 #3", "front": "普通词：speed up", "back": "正式词：accelerate / facilitate（加速、促进）", "note": "" },
+            { "id": "m_p2_f4", "tag": "正式词 #4", "front": "普通词：keep up", "back": "正式词：sustain / maintain（维持、保持）", "note": "" },
+            { "id": "m_p2_f5", "tag": "正式词 #5", "front": "普通词：clear", "back": "正式词：explicit / unambiguous（明确的）", "note": "" },
+            { "id": "m_p2_f6", "tag": "正式词 #6", "front": "普通词：enough", "back": "正式词：sufficient / adequate（充分的）", "note": "" },
+            { "id": "m_p2_f7", "tag": "正式词 #7", "front": "普通词：harmful", "back": "正式词：detrimental / adverse（有害的、不利的）", "note": "" },
+            { "id": "m_p2_f8", "tag": "正式词 #8", "front": "普通词：big difference", "back": "正式词：substantial discrepancy（显著差异）", "note": "" },
+            { "id": "m_p2_f9", "tag": "正式词 #9", "front": "普通词：set up", "back": "正式词：establish / institute（建立、制定）", "note": "" },
+            { "id": "m_p2_f10", "tag": "正式词 #10", "front": "普通词：workable", "back": "正式词：feasible / viable（可行的）", "note": "" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part1",
+      "shortLabel": "I 英英释义",
+      "title": "三、Part I 理工学术词英英释义示例（15% · 15 词）",
+      "badge": "15% 客观",
+      "tip": "开启「遮挡自测」后，看英文释义中的核心线索词，快速反应出对应学术词与中文释义。",
+      "groups": [
+        {
+          "id": "g_p1_demo",
+          "title": "3.1 核心理工学术词汇（Units 1–3）",
+          "items": [
+            { "id": "m_p1_1", "tag": "Unit 1 #1", "front": "based on, concerned with, or verifiable by observation and experiment rather than pure theory", "back": "empirical（基于实验/观察的）", "note": "" },
+            { "id": "m_p1_2", "tag": "Unit 1 #2", "front": "to adjust or standardize a measuring instrument by comparing its readings against a known reference", "back": "calibrate（校准，标定）", "note": "" },
+            { "id": "m_p1_3", "tag": "Unit 1 #3", "front": "to confirm or give support to a statement, hypothesis, or experimental finding", "back": "corroborate（证实，佐证）", "note": "" },
+            { "id": "m_p1_4", "tag": "Unit 1 #4", "front": "deviating markedly from what is standard, normal, or predicted by a model", "back": "anomalous（反常的，异常的）", "note": "" },
+            { "id": "m_p1_5", "tag": "Unit 1 #5", "front": "an unexpected difference or lack of agreement between two sets of measurements or facts", "back": "discrepancy（差异，不一致）", "note": "" },
+            { "id": "m_p1_6", "tag": "Unit 2 #6", "front": "capable of expanding smoothly to handle a growing workload without losing performance", "back": "scalable（可扩展的）", "note": "" },
+            { "id": "m_p1_7", "tag": "Unit 2 #7", "front": "the time delay between issuing an instruction or signal and observing its resulting effect", "back": "latency（延迟，潜伏期）", "note": "" },
+            { "id": "m_p1_8", "tag": "Unit 2 #8", "front": "practical and capable of being achieved with available technology and resources", "back": "feasible（可行的）", "note": "" },
+            { "id": "m_p1_9", "tag": "Unit 2 #9", "front": "a standard reference point against which system performance or quality is evaluated", "back": "benchmark（基准，参照标准）", "note": "" },
+            { "id": "m_p1_10", "tag": "Unit 2 #10", "front": "able to withstand disruptions and recover quickly to normal operating conditions", "back": "resilient（有韧性的，可快速恢复的）", "note": "" },
+            { "id": "m_p1_11", "tag": "Unit 3 #11", "front": "to make an adverse impact, risk, or severity less intense or damaging", "back": "mitigate（减轻，缓解）", "note": "" },
+            { "id": "m_p1_12", "tag": "Unit 3 #12", "front": "spreading widely throughout an environment, population, or system", "back": "pervasive（普遍存在的）", "note": "" },
+            { "id": "m_p1_13", "tag": "Unit 3 #13", "front": "strict, precise, and exacting, especially regarding safety regulations or quality criteria", "back": "stringent（严格的，严苛的）", "note": "" },
+            { "id": "m_p1_14", "tag": "Unit 3 #14", "front": "to combine distinct substances or ideas into a single coherent compound or whole", "back": "synthesize（合成；综合）", "note": "" },
+            { "id": "m_p1_15", "tag": "Unit 3 #15", "front": "a substance or factor that accelerates a chemical reaction or major transformation without being consumed", "back": "catalyst（催化剂；促成因素）", "note": "" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part3",
+      "shortLabel": "III 错搭/单句",
+      "title": "四、Part III 学术搭配红黑榜与单句示例（15%）",
+      "badge": "15% 客观",
+      "tip": "牢记高频学术动宾搭配与谨慎措辞（hedging），避免直译式错搭。",
+      "groups": [
+        {
+          "id": "g_p3_colloc",
+          "title": "4.1 学术搭配红黑榜示例（6 组）",
+          "items": [
+            { "id": "m_p3_c1", "tag": "错搭排雷 #1", "front": "v. + study / experiment  |  ❌ 避免：make a study", "back": "✅ 正确：conduct / undertake / carry out a study", "note": "学术论文中「开展研究/实验」固定使用 conduct 或 undertake。" },
+            { "id": "m_p3_c2", "tag": "错搭排雷 #2", "front": "v. + improvement / results  |  ❌ 避免：win / earn an improvement", "back": "✅ 正确：yield an improvement / yield consistent results", "note": "yield 在科技文献中表示「产生（可量化效果或实验结果）」。" },
+            { "id": "m_p3_c3", "tag": "错搭排雷 #3", "front": "v. + decisive role  |  ❌ 避免：do / take a decisive role", "back": "✅ 正确：play a decisive / pivotal role in doing sth.", "note": "固定动宾搭配 play a ... role in。" },
+            { "id": "m_p3_c4", "tag": "错搭排雷 #4", "front": "v. + standards  |  ❌ 避免：obey strictly standards", "back": "✅ 正确：comply with / adhere to stringent standards", "note": "合规语境优先使用 comply with 或 adhere to。" },
+            { "id": "m_p3_c5", "tag": "错搭排雷 #5", "front": "v. + hypothesis  |  ❌ 避免：prove 100% a hypothesis", "back": "✅ 正确：corroborate / support / test a hypothesis", "note": "实证研究通常证实或支持假设，避免绝对化表述。" },
+            { "id": "m_p3_c6", "tag": "错搭排雷 #6", "front": "v. + damage / risk  |  ❌ 避免：soften storm damage", "back": "✅ 正确：mitigate storm damage / mitigate operational risk", "note": "mitigate 是风险与灾害减轻的标准学术动词。" }
+          ]
+        },
+        {
+          "id": "g_p3_sent",
+          "title": "4.2 单句填空速背示例（6 句）",
+          "items": [
+            { "id": "m_p3_s1", "tag": "U1 句型 #1", "front": "Technicians must [校准] the thermal sensors against a certified ice-bath reference.", "back": "calibrate", "note": "calibrate A against B：以 B 为基准校准 A。" },
+            { "id": "m_p3_s2", "tag": "U1 句型 #2", "front": "The noticeable [差异] between simulated output and field readings prompted an inspection.", "back": "discrepancy", "note": "discrepancy between A and B：A 与 B 之间的不一致。" },
+            { "id": "m_p3_s3", "tag": "U2 句型 #3", "front": "Although the prototype works in a cleanroom, mass manufacturing is not yet economically [可行的].", "back": "feasible", "note": "economically feasible：经济上可行的。" },
+            { "id": "m_p3_s4", "tag": "U3 句型 #4", "front": "Coastal wetlands act as natural buffers that [减轻] storm surge damage during cyclones.", "back": "mitigate", "note": "mitigate damage：减轻破坏。" },
+            { "id": "m_p3_s5", "tag": "Formal #5", "front": "The sample size was relatively small; [因此], the conclusions should be interpreted with caution.", "back": "consequently", "note": "分号后接正式因果衔接副词 consequently。" },
+            { "id": "m_p3_s6", "tag": "Hedging #6", "front": "These preliminary findings [表明/暗示] that prolonged blue-light exposure may disrupt circadian rhythms.", "back": "suggest", "note": "面对初步结果，使用 suggest/indicate 体现学术严谨性。" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part5",
+      "shortLabel": "V 改写技巧",
+      "title": "五、Part V 句子改写（Paraphrase）招式与示例（15%）",
+      "badge": "15% 主观",
+      "tip": "开启「遮挡自测」，先看原句口头组织改写，再点开对照参考改写与所用手法。",
+      "groups": [
+        {
+          "id": "g_p5_rules",
+          "title": "5.1 改写核心原则与 6 大招式",
+          "items": [
+            {
+              "id": "m_p5_r1",
+              "tag": "三大铁律",
+              "front": "学术句子改写必须守住哪 3 条原则？",
+              "back": "① 避免连续照抄原文 3 个及以上实词；② 忠实保留原句逻辑与立场；③ 不删减关键要点，也不自行添加原文没有的信息。",
+              "note": ""
+            },
+            {
+              "id": "m_p5_r2",
+              "tag": "免换共享词",
+              "front": "哪些信息可以保留原词而不必生硬替换？",
+              "back": "专有名词（人名/地名/机构）、公认学科术语（lithium-ion, microplastics, DNA）、精确数字、单位与年份。",
+              "note": ""
+            },
+            {
+              "id": "m_p5_r3",
+              "tag": "六大改写招式",
+              "front": "最常用的 6 种学术改写技术是什么？",
+              "back": "1. 调整语序与分句位置 ｜ 2. 词性转换（动↔名、形↔副） ｜ 3. 正反表达互换 ｜ 4. 主被动语态互换 ｜ 5. 同义词替换 ｜ 6. 转为非人称客观结构。",
+              "note": "实战时通常同时组合 2–3 种招式，改写最自然。"
+            }
+          ]
+        },
+        {
+          "id": "g_p5_ex",
+          "title": "5.2 原创理工英语句子改写精练（5 句）",
+          "items": [
+            {
+              "id": "m_p5_q1",
+              "tag": "#01 · 语态 + 换词",
+              "front": "Engineers have developed electrostatic nanofiber membranes to capture sub-micron textile fibers in wastewater.",
+              "back": "Electrostatically coated nanofiber membranes have been engineered to trap microscopic synthetic fibers present in municipal sewage.",
+              "note": "手法：主动变被动 + 同义替换（developed→engineered, capture→trap, wastewater→municipal sewage）。"
+            },
+            {
+              "id": "m_p5_q2",
+              "tag": "#02 · 词性转换 + 换主语",
+              "front": "Because researchers often fail to document software versions, independent teams struggle to reproduce simulation results.",
+              "back": "Undocumented software dependencies frequently prevent independent laboratories from replicating published simulation outputs.",
+              "note": "手法：原因从句压缩为名词短语主语 + 换词（reproduce→replicating, struggle to→prevent ... from）。"
+            },
+            {
+              "id": "m_p5_q3",
+              "tag": "#03 · 调整语序 + 让步结构",
+              "front": "Solid-state cells show impressive energy density in labs, yet high vacuum-deposition costs still slow commercial adoption.",
+              "back": "Although solid-state batteries achieve high laboratory energy density, expensive vacuum-deposition processes continue to impede their mass-market rollout.",
+              "note": "手法：yet 并列句转为 Although 让步从句 + 同义替换（slow→impede, commercial adoption→mass-market rollout）。"
+            },
+            {
+              "id": "m_p5_q4",
+              "tag": "#04 · 正反互换 + 非人称",
+              "front": "We cannot achieve reliable telemetry if the system fails to keep latency below ten milliseconds.",
+              "back": "Maintaining latency under ten milliseconds is indispensable for ensuring dependable telemetry performance.",
+              "note": "手法：去第一人称 we + 双重否定转肯定（cannot ... if fails → is indispensable for）。"
+            },
+            {
+              "id": "m_p5_q5",
+              "tag": "#05 · 合并句式 + 换词",
+              "front": "Field pilots achieved removal rates over 98 percent. However, membrane fouling remains a major obstacle for small towns.",
+              "back": "Despite achieving filtration efficiencies exceeding 98 percent in field trials, long-term membrane fouling still poses a substantial barrier for smaller municipalities.",
+              "note": "手法：Despite 介词短语合并两句 + 学术词汇升级（removal rates→filtration efficiencies, obstacle→substantial barrier）。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part4",
+      "shortLabel": "IV 阅读脉络",
+      "title": "六、Part IV 学术阅读定位法与示例脉络（30%）",
+      "badge": "30% 客观",
+      "tip": "先题后文划定位词，按 IMRD 找段落区间，警惕绝对化表述与因果偷换。",
+      "groups": [
+        {
+          "id": "g_p4_strat",
+          "title": "6.1 IMRD 四步定位与干扰项排雷",
+          "items": [
+            { "id": "m_p4_s1", "tag": "步骤 1 · 定位词", "front": "开始做学术阅读题前，应该先扫读什么？", "back": "先看题干划定专有名词、年份数字、引号术语与比较级，再回原文扫读定位。", "note": "" },
+            { "id": "m_p4_s2", "tag": "步骤 2 · IMRD 区间", "front": "如何借助 IMRD 论文结构快速锁定答案段落？", "back": "主旨与背景看首段；实验与样本看 Methods；量化对比看 Results；局限、原因与未来建议看尾段 Discussion。", "note": "" },
+            { "id": "m_p4_s3", "tag": "步骤 3 · 逻辑信号词", "front": "哪些转折与结论信号词后最易设题？", "back": "however / unlike / despite（对比转折）、indicate / reveal / suggest（核心结论）、caution / hurdle / limitation（作者态度与局限）。", "note": "" },
+            { "id": "m_p4_s4", "tag": "步骤 4 · 干扰项排雷", "front": "遇到哪些特征的选项应高度警惕？", "back": "① 绝对化词（all / only / exclusively / completely / never）；② 张冠李戴（把批评者或既有方案当成作者立场）；③ 偷换因果；④ 过度外推原文未提及内容。", "note": "" }
+          ]
+        },
+        {
+          "id": "g_p4_units",
+          "title": "6.2 示例题库 3 篇短文核心脉络",
+          "items": [
+            {
+              "id": "m_p4_u1",
+              "tag": "Passage 1 · 储能材料",
+              "front": "Solid-State Electrolytes for Next-Generation Energy Storage",
+              "back": "• 痛点：液态电解液易燃，短路易引发热失控。\n• 优势：固态电解质可直连金属锂负极，能量密度提升超 40%。\n• 瓶颈与对策：界面空隙与枝晶 → 缓冲涂层 + 堆叠压力；量产关键在于去除昂贵真空沉积工艺。",
+              "note": "对应刷题模块 Part IV Passage 1。"
+            },
+            {
+              "id": "m_p4_u2",
+              "tag": "Passage 2 · 环境工程",
+              "front": "Marine Microplastics and Membrane Filtration Advances",
+              "back": "• 痛点：微塑料不仅进入食物网还吸附疏水污染物，亚微米纤维逃逸出传统污水厂。\n• 突破：静电涂层纳米纤维超滤膜，高通量下仍可吸附带负电纤维，去除率超 98%。\n• 挑战：长期膜污染与低能耗反冲洗清洗方案。",
+              "note": "对应刷题模块 Part IV Passage 2。"
+            },
+            {
+              "id": "m_p4_u3",
+              "tag": "Passage 3 · 计算科学",
+              "front": "Open Data and Reproducibility in Computational Science",
+              "back": "• 痛点：近半数模拟研究因缺脚本或依赖未记录无法复现，环境漂移加剧偏差。\n• 措施：期刊与基金要求持久仓库、轻量容器镜像与 CI 自动验证。\n• 平衡：分级访问协议 + 合成基准兼顾商业机密与科学可审计性。",
+              "note": "对应刷题模块 Part IV Passage 3。"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import './styles.css';
 import BANK from './data/objective_bank.json';
+import MEMO from './data/memorization_list.json';
 import {
   isCloudEnabled,
   auth,
@@ -22,7 +23,7 @@ import {
   serverTimestamp,
 } from './firebase.js';
 
-// ===================== BANK METADATA =====================
+// ===================== BANK & MEMO METADATA =====================
 const P1_COUNT = BANK.part1.length;
 const P2_COUNT = BANK.part2.length;
 const P3_COUNT = BANK.part3.length;
@@ -30,11 +31,24 @@ const P4_PASSAGE_COUNT = BANK.part4.length;
 const P4_COUNT = BANK.part4.reduce((sum, p) => sum + p.questions.length, 0);
 const TOTAL_COUNT = P1_COUNT + P2_COUNT + P3_COUNT + P4_COUNT;
 
+const MEMO_ALL_ITEMS = MEMO.sections.flatMap((sec) =>
+  sec.groups.flatMap((grp) =>
+    grp.items.map((item) => ({
+      ...item,
+      _secId: sec.id,
+      _secLabel: sec.shortLabel,
+      _grpTitle: grp.title,
+    }))
+  )
+);
+const MEMO_TOTAL = MEMO_ALL_ITEMS.length;
+
 // ===================== LOCAL STORAGE FALLBACK =====================
 const LS_KEYS = {
   progress: 'eap_trainer_v1_progress',
   mistakes: 'eap_trainer_v1_mistakes',
   attempts: 'eap_trainer_v1_attempts',
+  memoMastered: 'eap_memo_mastered_v1',
 };
 
 function emptyProgress() {
@@ -63,6 +77,21 @@ function writeLocalJson(key, value) {
   }
 }
 
+function memoMasteredCount(secId = null) {
+  const m = state.memo.mastered;
+  if (!secId) return MEMO_ALL_ITEMS.reduce((acc, it) => acc + (m[it.id] ? 1 : 0), 0);
+  const sec = MEMO.sections.find((s) => s.id === secId);
+  if (!sec) return 0;
+  return sec.groups.reduce(
+    (acc, g) => acc + g.items.reduce((a, it) => a + (m[it.id] ? 1 : 0), 0),
+    0
+  );
+}
+
+function memoSectionTotal(sec) {
+  return sec.groups.reduce((acc, g) => acc + g.items.length, 0);
+}
+
 // ===================== STATE =====================
 const state = {
   user: null,
@@ -71,7 +100,7 @@ const state = {
   syncNotice: null,
   theme: null, // null = system, 'light', 'dark'
 
-  mode: 'drill', // 'drill' | 'mock' | 'mistakes' | 'stats'
+  mode: 'drill', // 'drill' | 'mock' | 'memo' | 'mistakes' | 'stats'
 
   progress: isCloudEnabled ? emptyProgress() : readLocalJson(LS_KEYS.progress, emptyProgress()),
   mistakes: isCloudEnabled ? {} : readLocalJson(LS_KEYS.mistakes, {}),
@@ -116,6 +145,16 @@ const state = {
     queue: [],
     idx: 0,
     selected: null,
+  },
+
+  // Memorization checklist state
+  memo: {
+    secId: MEMO.sections[0]?.id || '',
+    query: '',
+    filter: 'all', // 'all' | 'unmastered' | 'mastered'
+    hideAnswer: false,
+    revealed: {},
+    mastered: readLocalJson(LS_KEYS.memoMastered, {}),
   },
 };
 
@@ -746,11 +785,11 @@ function renderHeader() {
       <div class="row-between">
         <div>
           <div class="row-gap" style="margin-bottom:4px;">
-            <span class="badge">前 70% 全客观单选</span>
-            <span class="badge badge-muted">共 ${TOTAL_COUNT} 题 · 手机优化</span>
+            <span class="badge">前 70% 客观单选 + 100% 全卷背诵</span>
+            <span class="badge badge-muted">${TOTAL_COUNT} 题刷题 · ${MEMO_TOTAL} 条开背清单</span>
           </div>
-          <h1 class="title">学术英语 · Part I–IV 客观单选训练</h1>
-          <p class="subtitle">I 英英释义(15%) · II 非同义词(10%) · III 挖空搭配(15%) · IV 学术阅读(30%)</p>
+          <h1 class="title">学术英语 · Part I–VI 刷题与直接开背</h1>
+          <p class="subtitle">I 释义(15%) · II 非同义(10%) · III 搭配(15%) · IV 阅读(30%) · V 改写(15%) · VI 摘要(15%)</p>
         </div>
         <div class="row-gap">
           <button class="btn btn-sm" data-action="toggle-theme" aria-label="切换深浅色">${state.theme === 'dark' ? '浅色' : '深色'}</button>
@@ -765,6 +804,7 @@ function renderHeader() {
         <nav class="tabs" role="tablist">
           <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill">专项刷题</button>
           <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分限时模考</button>
+          <button class="tab-btn ${state.mode === 'memo' ? 'active' : ''}" data-mode="memo">直接开背 (${memoMasteredCount()}/${MEMO_TOTAL})</button>
           <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题急救本 (${mCnt})</button>
           <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">成绩预测与记录</button>
         </nav>
@@ -1297,12 +1337,205 @@ function renderStats() {
   `;
 }
 
+function matchesMemoFilter(item) {
+  const isDone = !!state.memo.mastered[item.id];
+  if (state.memo.filter === 'unmastered' && isDone) return false;
+  if (state.memo.filter === 'mastered' && !isDone) return false;
+  const q = state.memo.query.trim().toLowerCase();
+  if (!q) return true;
+  const hay = `${item.tag || ''} ${item.front || ''} ${item.back || ''} ${item.note || ''} ${item._secLabel || ''} ${item._grpTitle || ''}`.toLowerCase();
+  return hay.includes(q);
+}
+
+function renderMemoCardHtml(item, showSectionTag = false) {
+  const isDone = !!state.memo.mastered[item.id];
+  const isOccluded = state.memo.hideAnswer && !state.memo.revealed[item.id];
+  const badgeText = showSectionTag && item._secLabel ? `${item._secLabel} · ${item.tag}` : item.tag;
+  const jumpBtn = item.jumpTo
+    ? `<button class="btn btn-sm btn-soft" data-memo-jump="${esc(item.jumpTo)}">前往本节 →</button>`
+    : '';
+
+  const backHtml = isOccluded
+    ? `<div class="memo-back occluded" role="button" tabindex="0" data-memo-reveal="${esc(item.id)}">👁 点击翻开答案 / 译文 / 改写</div>`
+    : `<div class="memo-back ${item.mono ? 'mono-block' : ''}" ${state.memo.hideAnswer ? `style="cursor:pointer;" title="点击再次遮挡" data-memo-reveal="${esc(item.id)}"` : ''}>
+         <div>${esc(item.back)}</div>
+         ${item.note ? `<div class="memo-note">${esc(item.note)}</div>` : ''}
+       </div>`;
+
+  return `
+    <article class="memo-card ${isDone ? 'mastered' : ''}">
+      <div class="row-between">
+        <span class="badge badge-muted">${esc(badgeText)}</span>
+        <div class="row-gap">
+          ${jumpBtn}
+          <button class="btn btn-sm ${isDone ? 'btn-done' : ''}" data-memo-toggle="${esc(item.id)}">${isDone ? '✓ 已背会' : '标记已背'}</button>
+        </div>
+      </div>
+      <div class="memo-front">${esc(item.front)}</div>
+      ${backHtml}
+    </article>
+  `;
+}
+
+function renderMemoListHtml() {
+  const q = state.memo.query.trim();
+  if (q) {
+    const matched = MEMO_ALL_ITEMS.filter(matchesMemoFilter);
+    if (!matched.length) {
+      return `<div class="subcard muted" style="text-align:center;padding:24px;">未找到包含「${esc(q)}」的背诵条目，换个关键词试试。</div>`;
+    }
+    const capped = matched.slice(0, 120);
+    return `
+      <div class="muted">全清单共匹配 <strong>${matched.length}</strong> 条${matched.length > 120 ? '（仅展示前 120 条，请继续输入缩小范围）' : ''}：</div>
+      <div class="stack">${capped.map((it) => renderMemoCardHtml(it, true)).join('')}</div>
+    `;
+  }
+
+  const sec = MEMO.sections.find((s) => s.id === state.memo.secId) || MEMO.sections[0];
+  if (!sec) return '<div class="subcard muted">暂无背诵条目。</div>';
+
+  const secTotal = memoSectionTotal(sec);
+  const secDone = memoMasteredCount(sec.id);
+
+  const groupsHtml = sec.groups
+    .map((grp) => {
+      const visibleItems = grp.items.filter(matchesMemoFilter);
+      if (!visibleItems.length) return '';
+      const grpDone = grp.items.reduce((a, it) => a + (state.memo.mastered[it.id] ? 1 : 0), 0);
+      return `
+        <div class="stack">
+          <div class="memo-group-title">
+            <span>${esc(grp.title)}</span>
+            <span class="muted mono">${grpDone}/${grp.items.length}</span>
+          </div>
+          ${visibleItems.map((it) => renderMemoCardHtml(it, false)).join('')}
+        </div>
+      `;
+    })
+    .filter(Boolean)
+    .join('');
+
+  return `
+    <div class="subcard stack">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:15px;">${esc(sec.title)}</strong>
+          ${sec.tip ? `<div class="muted" style="margin-top:3px;">${esc(sec.tip)}</div>` : ''}
+        </div>
+        <span class="badge mono">${secDone} / ${secTotal}</span>
+      </div>
+    </div>
+    ${
+      groupsHtml ||
+      '<div class="subcard muted" style="text-align:center;padding:24px;">当前筛选条件下本节已全部清空！切换「全部」或前往下一板块继续冲刺。</div>'
+    }
+  `;
+}
+
+function renderMemo() {
+  const totalDone = memoMasteredCount();
+  const pct = MEMO_TOTAL ? Math.round((totalDone / MEMO_TOTAL) * 100) : 0;
+
+  const secTabs = MEMO.sections
+    .map((s) => {
+      const d = memoMasteredCount(s.id);
+      const t = memoSectionTotal(s);
+      const active = !state.memo.query.trim() && s.id === state.memo.secId;
+      return `<button class="pill ${active ? 'active' : ''}" data-memo-sec="${esc(s.id)}">${esc(s.shortLabel)} (${d}/${t})</button>`;
+    })
+    .join('');
+
+  return `
+    <section class="card stack-lg">
+      <div class="row-between">
+        <div>
+          <h2 style="margin:0;font-size:16px;">${esc(MEMO.title)}</h2>
+          <div class="muted">${esc(MEMO.subtitle)}</div>
+        </div>
+        <div class="row-gap">
+          <span class="badge mono">总进度 ${totalDone} / ${MEMO_TOTAL} (${pct}%)</span>
+          <button class="btn btn-sm" data-action="memo-reset-sec">重置本节</button>
+        </div>
+      </div>
+
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+
+      <div class="row-gap">${secTabs}</div>
+
+      <div class="row-between">
+        <div class="memo-search-wrap">
+          <input
+            type="search"
+            id="memo-search-input"
+            class="memo-search-input"
+            placeholder="搜索中/英文、词根或题号（全清单即时检索）…"
+            value="${esc(state.memo.query)}"
+          />
+          <button class="btn btn-sm" id="memo-clear-search" style="${state.memo.query ? '' : 'display:none;'}">清空</button>
+        </div>
+        <div class="row-gap">
+          <button class="btn btn-sm ${state.memo.hideAnswer ? 'btn-soft' : ''}" data-action="memo-toggle-hide">
+            ${state.memo.hideAnswer ? '遮挡自测：开' : '遮挡自测：关'}
+          </button>
+          ${
+            state.memo.hideAnswer
+              ? `<button class="btn btn-sm" data-action="memo-peek-all">${Object.keys(state.memo.revealed).length ? '全部重新遮挡' : '全部翻开'}</button>`
+              : ''
+          }
+          <select class="select-box" id="memo-filter-sel" aria-label="背诵状态筛选">
+            <option value="all" ${state.memo.filter === 'all' ? 'selected' : ''}>全部条目</option>
+            <option value="unmastered" ${state.memo.filter === 'unmastered' ? 'selected' : ''}>只看未背会</option>
+            <option value="mastered" ${state.memo.filter === 'mastered' ? 'selected' : ''}>只看已背会</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="memo-list-root" class="stack-lg">${renderMemoListHtml()}</div>
+    </section>
+  `;
+}
+
+function bindMemoListEvents() {
+  document.querySelectorAll('[data-memo-reveal]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.memoReveal;
+      if (state.memo.revealed[id]) delete state.memo.revealed[id];
+      else state.memo.revealed[id] = true;
+      const listRoot = document.getElementById('memo-list-root');
+      if (listRoot) {
+        listRoot.innerHTML = renderMemoListHtml();
+        bindMemoListEvents();
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-memo-toggle]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.memoToggle;
+      if (state.memo.mastered[id]) delete state.memo.mastered[id];
+      else state.memo.mastered[id] = true;
+      writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-memo-jump]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.memo.secId = el.dataset.memoJump;
+      state.memo.query = '';
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+
 function render() {
   const root = document.getElementById('app');
   if (!root) return;
   let body = '';
   if (state.mode === 'drill') body = renderDrill();
   else if (state.mode === 'mock') body = renderMock();
+  else if (state.mode === 'memo') body = renderMemo();
   else if (state.mode === 'mistakes') body = renderMistakes();
   else if (state.mode === 'stats') body = renderStats();
 
@@ -1555,6 +1788,71 @@ function bindEvents() {
     state.mistakeDrill.selected = null;
     render();
   });
+
+  // Memorization checklist controls
+  document.querySelectorAll('[data-memo-sec]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.memo.secId = el.dataset.memoSec;
+      state.memo.query = '';
+      state.memo.revealed = {};
+      render();
+    });
+  });
+
+  const memoSearch = document.getElementById('memo-search-input');
+  const memoClear = document.getElementById('memo-clear-search');
+  if (memoSearch) {
+    memoSearch.addEventListener('input', () => {
+      state.memo.query = memoSearch.value;
+      if (memoClear) memoClear.style.display = state.memo.query ? '' : 'none';
+      const listRoot = document.getElementById('memo-list-root');
+      if (listRoot) {
+        listRoot.innerHTML = renderMemoListHtml();
+        bindMemoListEvents();
+      }
+    });
+  }
+  memoClear?.addEventListener('click', () => {
+    state.memo.query = '';
+    render();
+  });
+
+  document.querySelector('[data-action="memo-toggle-hide"]')?.addEventListener('click', () => {
+    state.memo.hideAnswer = !state.memo.hideAnswer;
+    state.memo.revealed = {};
+    render();
+  });
+
+  document.querySelector('[data-action="memo-peek-all"]')?.addEventListener('click', () => {
+    if (Object.keys(state.memo.revealed).length) {
+      state.memo.revealed = {};
+    } else {
+      const next = {};
+      MEMO_ALL_ITEMS.forEach((it) => { next[it.id] = true; });
+      state.memo.revealed = next;
+    }
+    render();
+  });
+
+  const memoFilterSel = document.getElementById('memo-filter-sel');
+  if (memoFilterSel) {
+    memoFilterSel.addEventListener('change', () => {
+      state.memo.filter = memoFilterSel.value;
+      render();
+    });
+  }
+
+  document.querySelector('[data-action="memo-reset-sec"]')?.addEventListener('click', () => {
+    const sec = MEMO.sections.find((s) => s.id === state.memo.secId);
+    if (!sec) return;
+    sec.groups.forEach((g) => g.items.forEach((it) => { delete state.memo.mastered[it.id]; }));
+    writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
+    render();
+  });
+
+  if (state.mode === 'memo') {
+    bindMemoListEvents();
+  }
 
   // Stats reset
   document.querySelector('[data-action="reset-progress"]')?.addEventListener('click', resetCloudProgress);
