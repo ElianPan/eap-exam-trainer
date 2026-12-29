@@ -51,6 +51,9 @@ const LS_KEYS = {
   mistakes: 'eap_trainer_v1_mistakes',
   attempts: 'eap_trainer_v1_attempts',
   memoMastered: 'eap_memo_mastered_v1',
+  memoStarred: 'eap_memo_starred_v1',
+  memoDaily: 'eap_memo_daily_v1',
+  memoPrefs: 'eap_memo_prefs_v1',
 };
 
 function emptyProgress() {
@@ -79,9 +82,68 @@ function writeLocalJson(key, value) {
   }
 }
 
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadMemoDaily() {
+  const saved = readLocalJson(LS_KEYS.memoDaily, null);
+  const t = todayKey();
+  if (saved && saved.date === t && typeof saved.count === 'number') return saved;
+  return { date: t, count: 0 };
+}
+
+function bumpMemoDailyCount(delta = 1) {
+  const t = todayKey();
+  if (state.memo.daily.date !== t) {
+    state.memo.daily = { date: t, count: 0 };
+  }
+  state.memo.daily.count = Math.max(0, state.memo.daily.count + delta);
+  writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+}
+
+function loadMemoPrefs() {
+  const raw = readLocalJson(LS_KEYS.memoPrefs, {});
+  const validSec = raw.secId === '__starred__' || MEMO.sections.some((s) => s.id === raw.secId);
+  return {
+    secId: validSec ? raw.secId : MEMO.sections[0]?.id || '',
+    grpId: typeof raw.grpId === 'string' ? raw.grpId : 'all',
+    viewMode: raw.viewMode === 'card' ? 'card' : 'list',
+    fcShuffle: !!raw.fcShuffle,
+    fcAutoSpeak: !!raw.fcAutoSpeak,
+    fcBatchSize: raw.fcBatchSize === 0 ? 0 : 15,
+    fcSwap: !!raw.fcSwap,
+    speechRate: [0.75, 0.95, 1.15].includes(raw.speechRate) ? raw.speechRate : 0.95,
+  };
+}
+
+function saveMemoPrefs() {
+  const m = state.memo;
+  writeLocalJson(LS_KEYS.memoPrefs, {
+    secId: m.secId,
+    grpId: m.grpId,
+    viewMode: m.viewMode,
+    fcShuffle: m.fcShuffle,
+    fcAutoSpeak: m.fcAutoSpeak,
+    fcBatchSize: m.fcBatchSize,
+    fcSwap: m.fcSwap,
+    speechRate: m.speechRate,
+  });
+}
+
+function memoStarredCount() {
+  const st = state.memo.starred;
+  return MEMO_ALL_ITEMS.reduce((acc, it) => acc + (st[it.id] ? 1 : 0), 0);
+}
+
 function memoMasteredCount(secId = null, grpId = null) {
   const m = state.memo.mastered;
   if (!secId) return MEMO_ALL_ITEMS.reduce((acc, it) => acc + (m[it.id] ? 1 : 0), 0);
+  if (secId === '__starred__') {
+    const st = state.memo.starred;
+    return MEMO_ALL_ITEMS.reduce((acc, it) => acc + (st[it.id] && m[it.id] ? 1 : 0), 0);
+  }
   const sec = MEMO.sections.find((s) => s.id === secId);
   if (!sec) return 0;
   if (grpId && grpId !== 'all') {
@@ -125,18 +187,50 @@ function extractEnglishForSpeech(item) {
   return cleanEnglishSpeechChunk(item.front);
 }
 
-function speakEnglish(text) {
-  if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+function speakEnglish(text, onDone = null) {
+  if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (onDone) setTimeout(onDone, 900);
+    return;
+  }
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'en-US';
-    utter.rate = 0.92;
+    utter.rate = state.memo?.speechRate || 0.95;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (onDone) onDone();
+    };
+    if (onDone) {
+      utter.onend = finish;
+      utter.onerror = finish;
+      const estMs = Math.min(24000, Math.max(2500, text.length * 95));
+      setTimeout(finish, estMs);
+    }
     window.speechSynthesis.speak(utter);
   } catch {
-    // Ignore speech synthesis errors on unsupported browsers
+    if (onDone) setTimeout(onDone, 900);
   }
 }
+
+let memoAutoPlayTimer = null;
+let memoAutoPlayRunId = 0;
+
+function stopMemoAutoPlay() {
+  memoAutoPlayRunId += 1;
+  if (memoAutoPlayTimer) {
+    clearTimeout(memoAutoPlayTimer);
+    memoAutoPlayTimer = null;
+  }
+  if (state.memo) state.memo.fcAutoPlay = false;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
+}
+
+const INIT_MEMO_PREFS = loadMemoPrefs();
 
 // ===================== STATE =====================
 const state = {
@@ -195,18 +289,25 @@ const state = {
 
   // Memorization checklist state
   memo: {
-    secId: MEMO.sections[0]?.id || '',
-    grpId: 'all',
-    viewMode: 'list', // 'list' | 'card'
+    secId: INIT_MEMO_PREFS.secId,
+    grpId: INIT_MEMO_PREFS.grpId,
+    viewMode: INIT_MEMO_PREFS.viewMode, // 'list' | 'card'
     query: '',
     filter: 'all', // 'all' | 'unmastered' | 'mastered'
     hideAnswer: false,
     revealed: {},
     mastered: readLocalJson(LS_KEYS.memoMastered, {}),
+    starred: readLocalJson(LS_KEYS.memoStarred, {}),
+    daily: loadMemoDaily(),
     fcQueue: [],
     fcFlipped: false,
-    fcShuffle: false,
-    fcAutoSpeak: false,
+    fcShuffle: INIT_MEMO_PREFS.fcShuffle,
+    fcAutoSpeak: INIT_MEMO_PREFS.fcAutoSpeak,
+    fcBatchSize: INIT_MEMO_PREFS.fcBatchSize,
+    fcSwap: INIT_MEMO_PREFS.fcSwap,
+    fcAutoPlay: false,
+    speechRate: INIT_MEMO_PREFS.speechRate,
+    zenMode: false,
     fcSessionDone: 0,
     fcScopeKey: '',
   },
@@ -1392,12 +1493,23 @@ function renderStats() {
 }
 
 function getMemoActiveSection() {
+  if (state.memo.secId === '__starred__') {
+    const items = MEMO_ALL_ITEMS.filter((it) => !!state.memo.starred[it.id]);
+    return {
+      id: '__starred__',
+      shortLabel: '⭐ 重点星标',
+      title: '⭐ 我的考前重点星标夹',
+      tip: '点击任意卡片右上角的「☆」即可收藏到这里，考前 5 分钟专攻最容易忘的硬骨头。',
+      groups: [{ id: 'g_starred', title: `已星标重点（${items.length} 条）`, items }],
+    };
+  }
   return MEMO.sections.find((s) => s.id === state.memo.secId) || MEMO.sections[0];
 }
 
 function getMemoScopedItems() {
   const sec = getMemoActiveSection();
   if (!sec) return [];
+  if (sec.id === '__starred__') return sec.groups[0].items;
   if (state.memo.grpId && state.memo.grpId !== 'all') {
     const grp = sec.groups.find((g) => g.id === state.memo.grpId);
     if (grp) return grp.items;
@@ -1411,18 +1523,22 @@ function shortGroupLabel(title) {
 
 function buildMemoFlashQueue(includeMastered = false) {
   const sec = getMemoActiveSection();
-  const scopeKey = `${sec?.id || ''}:${state.memo.grpId || 'all'}`;
+  const scopeKey = `${sec?.id || ''}:${state.memo.grpId || 'all'}:${state.memo.fcBatchSize}`;
   const items = getMemoScopedItems();
   const filtered = includeMastered ? items : items.filter((it) => !state.memo.mastered[it.id]);
   const ordered = state.memo.fcShuffle ? shuffle(filtered) : filtered.slice();
-  state.memo.fcQueue = ordered.map((it) => ({ id: it.id, _retry: false }));
+  const batch =
+    !includeMastered && state.memo.fcBatchSize > 0
+      ? ordered.slice(0, state.memo.fcBatchSize)
+      : ordered;
+  state.memo.fcQueue = batch.map((it) => ({ id: it.id, _retry: false }));
   state.memo.fcFlipped = false;
   state.memo.fcScopeKey = scopeKey;
 }
 
 function ensureMemoFlashQueue() {
   const sec = getMemoActiveSection();
-  const scopeKey = `${sec?.id || ''}:${state.memo.grpId || 'all'}`;
+  const scopeKey = `${sec?.id || ''}:${state.memo.grpId || 'all'}:${state.memo.fcBatchSize}`;
   if (state.memo.fcScopeKey !== scopeKey) {
     buildMemoFlashQueue(false);
   }
@@ -1438,10 +1554,17 @@ function updateMemoCountersInPlace() {
   const totalBadge = document.getElementById('memo-total-badge');
   if (totalBadge) totalBadge.textContent = `总进度 ${totalDone} / ${MEMO_TOTAL} (${pct}%)`;
 
+  const dailyBadge = document.getElementById('memo-daily-badge');
+  if (dailyBadge) dailyBadge.textContent = `🔥 今日已背 ${state.memo.daily.count} 条`;
+
   const totalBar = document.getElementById('memo-total-bar');
   if (totalBar) totalBar.style.width = `${pct}%`;
 
+  const starBtn = document.querySelector('[data-memo-sec="__starred__"]');
+  if (starBtn) starBtn.textContent = `⭐ 重点星标 (${memoStarredCount()})`;
+
   document.querySelectorAll('[data-memo-sec]').forEach((btn) => {
+    if (btn.dataset.memoSec === '__starred__') return;
     const s = MEMO.sections.find((x) => x.id === btn.dataset.memoSec);
     if (!s) return;
     btn.textContent = `${s.shortLabel} (${memoMasteredCount(s.id)}/${memoSectionTotal(s)})`;
@@ -1474,6 +1597,69 @@ function updateMemoCountersInPlace() {
   }
 }
 
+function stepMemoAutoPlay(runId) {
+  if (!state.memo.fcAutoPlay || runId !== memoAutoPlayRunId) return;
+  if (state.mode !== 'memo' || state.memo.viewMode !== 'card') {
+    stopMemoAutoPlay();
+    return;
+  }
+  const q = state.memo.fcQueue;
+  if (!q.length) {
+    stopMemoAutoPlay();
+    render();
+    return;
+  }
+  const item = MEMO_BY_ID[q[0].id];
+  if (!item) {
+    stopMemoAutoPlay();
+    return;
+  }
+  const frontText = state.memo.fcSwap ? item.back : item.front;
+  const backText = state.memo.fcSwap ? item.front : item.back;
+
+  if (!state.memo.fcFlipped) {
+    const frontEn = cleanEnglishSpeechChunk(frontText);
+    const afterFront = () => {
+      if (!state.memo.fcAutoPlay || runId !== memoAutoPlayRunId) return;
+      memoAutoPlayTimer = setTimeout(() => {
+        if (!state.memo.fcAutoPlay || runId !== memoAutoPlayRunId) return;
+        state.memo.fcFlipped = true;
+        refreshMemoListInPlace();
+        memoAutoPlayTimer = setTimeout(() => stepMemoAutoPlay(runId), 450);
+      }, 950);
+    };
+    if (frontEn) speakEnglish(frontEn, afterFront);
+    else memoAutoPlayTimer = setTimeout(afterFront, 1100);
+  } else {
+    const backEn = cleanEnglishSpeechChunk(backText) || extractEnglishForSpeech(item);
+    const afterBack = () => {
+      if (!state.memo.fcAutoPlay || runId !== memoAutoPlayRunId) return;
+      memoAutoPlayTimer = setTimeout(() => {
+        if (!state.memo.fcAutoPlay || runId !== memoAutoPlayRunId) return;
+        if (q.length > 1) q.push(q.shift());
+        state.memo.fcFlipped = false;
+        refreshMemoListInPlace();
+        memoAutoPlayTimer = setTimeout(() => stepMemoAutoPlay(runId), 550);
+      }, 1500);
+    };
+    if (backEn) speakEnglish(backEn, afterBack);
+    else memoAutoPlayTimer = setTimeout(afterBack, 1600);
+  }
+}
+
+function startMemoAutoPlay() {
+  stopMemoAutoPlay();
+  ensureMemoFlashQueue();
+  if (!state.memo.fcQueue.length) {
+    buildMemoFlashQueue(true);
+  }
+  if (!state.memo.fcQueue.length) return;
+  state.memo.fcAutoPlay = true;
+  const runId = memoAutoPlayRunId;
+  render();
+  memoAutoPlayTimer = setTimeout(() => stepMemoAutoPlay(runId), 250);
+}
+
 function matchesMemoFilter(item) {
   const isDone = !!state.memo.mastered[item.id];
   if (state.memo.filter === 'unmastered' && isDone) return false;
@@ -1486,6 +1672,7 @@ function matchesMemoFilter(item) {
 
 function renderMemoCardHtml(item, showSectionTag = false) {
   const isDone = !!state.memo.mastered[item.id];
+  const isStar = !!state.memo.starred[item.id];
   const isOccluded = state.memo.hideAnswer && !state.memo.revealed[item.id];
   const badgeText = showSectionTag && item._secLabel ? `${item._secLabel} · ${item.tag}` : item.tag;
   const hasSpeech = !!extractEnglishForSpeech(item);
@@ -1494,6 +1681,7 @@ function renderMemoCardHtml(item, showSectionTag = false) {
   const jumpBtn = item.jumpTo
     ? `<button class="btn btn-sm btn-soft" data-memo-jump="${esc(item.jumpTo)}">前往本节 →</button>`
     : '';
+  const starBtn = `<button class="btn btn-sm ${isStar ? 'btn-star' : ''}" data-memo-star="${esc(item.id)}" title="${isStar ? '取消星标' : '标为考前重点'}" aria-label="重点星标">${isStar ? '⭐' : '☆'}</button>`;
   const speakBtn = hasSpeech
     ? `<button class="btn btn-sm" data-memo-speak="${esc(item.id)}" title="朗读英文发音" aria-label="朗读英文发音">🔊</button>`
     : '';
@@ -1514,6 +1702,7 @@ function renderMemoCardHtml(item, showSectionTag = false) {
         <span class="badge badge-muted">${esc(badgeText)}</span>
         <div class="row-gap">
           ${speakBtn}
+          ${starBtn}
           ${copyBtn}
           ${jumpBtn}
           <button class="btn btn-sm ${isDone ? 'btn-done' : ''}" data-memo-toggle="${esc(item.id)}">${isDone ? '✓ 已背会' : '标记已背'}</button>
@@ -1529,15 +1718,43 @@ function renderMemoFlashcardHtml() {
   ensureMemoFlashQueue();
   const sec = getMemoActiveSection();
   const q = state.memo.fcQueue;
+  const scopedItems = getMemoScopedItems();
+  const remainingUnmastered = scopedItems.filter((it) => !state.memo.mastered[it.id]).length;
   const secIdx = MEMO.sections.findIndex((s) => s.id === sec?.id);
   const nextSec = secIdx >= 0 && secIdx < MEMO.sections.length - 1 ? MEMO.sections[secIdx + 1] : null;
 
   if (!q.length) {
+    if (sec?.id === '__starred__' && !scopedItems.length) {
+      return `
+        <div class="subcard stack" style="text-align:center;padding:28px 18px;">
+          <div style="font-size:26px;">⭐</div>
+          <strong>重点星标夹还是空的</strong>
+          <div class="muted">刷任意板块时点右上角的「☆」，就能把最容易忘的词、错搭和模板收进这里，考前 5 分钟一键冲刺。</div>
+          <div><button class="btn btn-primary btn-sm" data-memo-jump="${esc(MEMO.sections[1]?.id || MEMO.sections[0]?.id || '')}">前往背诵板块 →</button></div>
+        </div>
+      `;
+    }
+
+    if (remainingUnmastered > 0) {
+      const nextChunk = state.memo.fcBatchSize > 0 ? Math.min(state.memo.fcBatchSize, remainingUnmastered) : remainingUnmastered;
+      return `
+        <div class="fc-done-box">
+          <div style="font-size:28px;">🎯</div>
+          <strong style="font-size:17px;">本轮微冲刺完成！</strong>
+          <div class="muted">今日累计已攻克 <strong>${state.memo.daily.count}</strong> 条，本组还剩 <strong>${remainingUnmastered}</strong> 条未背会。</div>
+          <div class="row-gap" style="margin-top:6px;">
+            <button class="btn btn-primary btn-sm" data-fc-action="next-batch">继续下一组 ${nextChunk} 张 →</button>
+            ${nextSec ? `<button class="btn btn-sm" data-memo-jump="${esc(nextSec.id)}">换板块：${esc(nextSec.shortLabel)}</button>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
     return `
       <div class="fc-done-box">
         <div style="font-size:28px;">🎉</div>
         <strong style="font-size:17px;">本组卡片已全部背会！</strong>
-        <div class="muted">本轮累计攻克 <strong>${state.memo.fcSessionDone}</strong> 张卡片。可以切换下一板块，或乱序再刷一遍巩固记忆。</div>
+        <div class="muted">今日累计攻克 <strong>${state.memo.daily.count}</strong> 张卡片。可以切下一板块，或乱序再刷一遍巩固记忆。</div>
         <div class="row-gap" style="margin-top:6px;">
           <button class="btn btn-sm" data-fc-action="review-all">乱序重刷本组全部</button>
           ${nextSec ? `<button class="btn btn-primary btn-sm" data-memo-jump="${esc(nextSec.id)}">前往：${esc(nextSec.shortLabel)} →</button>` : ''}
@@ -1551,47 +1768,56 @@ function renderMemoFlashcardHtml() {
   if (!item) return '<div class="subcard muted">加载中…</div>';
 
   const flipped = state.memo.fcFlipped;
+  const isStar = !!state.memo.starred[item.id];
   const hasSpeech = !!extractEnglishForSpeech(item);
   const showCopy = !!item.mono || (item._secId === 'part5' && item.id.startsWith('m_p5_q')) || (item._secId === 'part6' && item.id.includes('essay'));
+
+  const frontRaw = state.memo.fcSwap ? item.back : item.front;
+  const backRaw = state.memo.fcSwap ? item.front : item.back;
 
   return `
     <div class="row-between muted">
       <div class="row-gap">
-        <span class="badge mono">剩余 ${q.length} 张</span>
-        <span class="badge badge-muted mono">本轮已背会 ${state.memo.fcSessionDone} 张</span>
+        <span class="badge mono">本轮剩余 ${q.length} 张</span>
+        <span class="badge badge-muted mono">本轮已背 ${state.memo.fcSessionDone} 张</span>
+        ${state.memo.fcSwap ? '<span class="badge badge-muted">反→正</span>' : ''}
         ${entry._retry ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">回炉巩固</span>' : ''}
+        ${state.memo.fcAutoPlay ? '<span class="badge" style="background:var(--primary-soft);color:var(--primary);">🎧 连播中</span>' : ''}
       </div>
-      <span class="muted">点卡翻面 · 快捷键 Space / ← / →</span>
+      <span class="muted">点卡翻面 · 左滑重来 / 右滑已背会</span>
     </div>
 
-    <div class="fc-stage ${flipped ? 'flipped' : ''}" data-fc-action="flip">
+    <div class="fc-stage ${flipped ? 'flipped' : ''}" id="fc-stage" data-fc-action="flip">
       <div class="stack">
         <div class="row-between">
           <span class="badge badge-muted">${esc(item.tag)}</span>
           <div class="row-gap">
-            ${hasSpeech ? `<button class="btn btn-sm" data-memo-speak="${esc(item.id)}" title="朗读英文（快捷键 R）">🔊 听发音</button>` : ''}
+            ${hasSpeech ? `<button class="btn btn-sm" data-memo-speak="${esc(item.id)}" title="朗读英文（快捷键 R）">🔊</button>` : ''}
+            <button class="btn btn-sm ${isStar ? 'btn-star' : ''}" data-memo-star="${esc(item.id)}" title="${isStar ? '取消星标' : '加入考前重点'}">${isStar ? '⭐' : '☆'}</button>
             ${showCopy ? `<button class="btn btn-sm" data-memo-copy="${esc(item.id)}">复制</button>` : ''}
             ${item.jumpTo ? `<button class="btn btn-sm btn-soft" data-memo-jump="${esc(item.jumpTo)}">前往本节 →</button>` : ''}
           </div>
         </div>
-        <div class="fc-front">${formatMemoRichText(item.front)}</div>
+        <div class="fc-front">${formatMemoRichText(frontRaw)}</div>
       </div>
 
       ${
         flipped
           ? `<div class="fc-answer">
-               <div class="fc-back-text">${formatMemoRichText(item.back)}</div>
+               <div class="fc-back-text">${formatMemoRichText(backRaw)}</div>
                ${item.note ? `<div class="memo-note">${formatMemoRichText(item.note)}</div>` : ''}
              </div>`
           : `<div class="fc-prompt-hint">👆 先在脑中回想答案，再点击卡片任意处翻面</div>`
       }
     </div>
 
+    <div class="fc-swipe-hint" id="fc-swipe-hint"></div>
+
     ${
       flipped
         ? `<div class="fc-actions">
-             <button class="btn btn-warn" data-fc-action="retry">还没熟 · 稍后重来</button>
-             <button class="btn btn-success" data-fc-action="known">✓ 已背会 · 下一张</button>
+             <button class="btn btn-warn" data-fc-action="retry">← 还没熟 · 稍后重来</button>
+             <button class="btn btn-success" data-fc-action="known">✓ 已背会 · 下一张 →</button>
            </div>`
         : `<div class="row-between">
              <button class="btn" data-fc-action="skip">跳过看下一张</button>
@@ -1624,8 +1850,19 @@ function renderMemoListHtml() {
 
   const secTotal = memoSectionTotal(sec);
   const secDone = memoMasteredCount(sec.id);
+
+  if (sec.id === '__starred__' && !secTotal) {
+    return `
+      <div class="subcard stack" style="text-align:center;padding:28px 18px;">
+        <div style="font-size:26px;">⭐</div>
+        <strong>重点星标夹还是空的</strong>
+        <div class="muted">看到容易忘的单词、错搭、改写句或模板，点卡片右上角「☆」即可收藏到这里，考前 5 分钟一键冲刺。</div>
+      </div>
+    `;
+  }
+
   const targetGroups =
-    state.memo.grpId && state.memo.grpId !== 'all'
+    sec.id !== '__starred__' && state.memo.grpId && state.memo.grpId !== 'all'
       ? sec.groups.filter((g) => g.id === state.memo.grpId)
       : sec.groups;
 
@@ -1633,14 +1870,14 @@ function renderMemoListHtml() {
     .map((grp) => {
       const visibleItems = grp.items.filter(matchesMemoFilter);
       if (!visibleItems.length) return '';
-      const grpDone = memoMasteredCount(sec.id, grp.id);
+      const grpDone = sec.id === '__starred__' ? secDone : memoMasteredCount(sec.id, grp.id);
       return `
         <div class="stack">
           <div class="memo-group-title">
             <span>${esc(grp.title)}</span>
             <span class="muted mono" data-memo-grp-cnt="${esc(grp.id)}">${grpDone}/${grp.items.length}</span>
           </div>
-          ${visibleItems.map((it) => renderMemoCardHtml(it, false)).join('')}
+          ${visibleItems.map((it) => renderMemoCardHtml(it, sec.id === '__starred__')).join('')}
         </div>
       `;
     })
@@ -1669,18 +1906,52 @@ function renderMemo() {
   const pct = MEMO_TOTAL ? Math.round((totalDone / MEMO_TOTAL) * 100) : 0;
   const sec = getMemoActiveSection();
   const isCardMode = state.memo.viewMode === 'card';
+  const isZen = isCardMode && state.memo.zenMode;
+  const rateLabel = `${state.memo.speechRate}×`;
 
-  const secTabs = MEMO.sections
-    .map((s) => {
-      const d = memoMasteredCount(s.id);
-      const t = memoSectionTotal(s);
-      const active = (isCardMode || !state.memo.query.trim()) && s.id === state.memo.secId;
-      return `<button class="pill ${active ? 'active' : ''}" data-memo-sec="${esc(s.id)}">${esc(s.shortLabel)} (${d}/${t})</button>`;
-    })
-    .join('');
+  if (isZen) {
+    const scopeLabel =
+      sec?.id === '__starred__'
+        ? '⭐ 重点星标'
+        : state.memo.grpId !== 'all'
+        ? shortGroupLabel(sec?.groups.find((g) => g.id === state.memo.grpId)?.title || sec?.shortLabel)
+        : sec?.shortLabel || '';
+
+    return `
+      <section class="card stack-lg">
+        <div class="zen-topbar">
+          <div class="row-gap">
+            <button class="btn btn-sm" data-action="memo-zen">← 退出沉浸</button>
+            <span class="badge badge-muted">${esc(scopeLabel)}</span>
+            <span class="badge mono" id="memo-daily-badge">🔥 今日已背 ${state.memo.daily.count} 条</span>
+          </div>
+          <div class="row-gap">
+            <button class="btn btn-sm ${state.memo.fcAutoPlay ? 'btn-playing' : ''}" data-action="memo-fc-autoplay">
+              ${state.memo.fcAutoPlay ? '⏹ 停止连播' : '🎧 连播'}
+            </button>
+            <button class="btn btn-sm" data-action="memo-rate">语速 ${rateLabel}</button>
+            <button class="btn btn-sm ${state.memo.fcSwap ? 'btn-soft' : ''}" data-action="memo-fc-swap">🔁 互换</button>
+          </div>
+        </div>
+        <div id="memo-list-root" class="stack-lg">${renderMemoListHtml()}</div>
+      </section>
+    `;
+  }
+
+  const starTab = `<button class="pill ${(isCardMode || !state.memo.query.trim()) && state.memo.secId === '__starred__' ? 'active' : ''}" data-memo-sec="__starred__">⭐ 重点星标 (${memoStarredCount()})</button>`;
+
+  const secTabs =
+    MEMO.sections
+      .map((s) => {
+        const d = memoMasteredCount(s.id);
+        const t = memoSectionTotal(s);
+        const active = (isCardMode || !state.memo.query.trim()) && s.id === state.memo.secId;
+        return `<button class="pill ${active ? 'active' : ''}" data-memo-sec="${esc(s.id)}">${esc(s.shortLabel)} (${d}/${t})</button>`;
+      })
+      .join('') + starTab;
 
   const subGroupHtml =
-    sec && sec.groups.length > 1 && (isCardMode || !state.memo.query.trim())
+    sec && sec.id !== '__starred__' && sec.groups.length > 1 && (isCardMode || !state.memo.query.trim())
       ? `<div class="memo-subtabs">
            <button class="pill ${state.memo.grpId === 'all' ? 'active' : ''}" data-memo-grp="all">全部 (${memoMasteredCount(sec.id)}/${memoSectionTotal(sec)})</button>
            ${sec.groups
@@ -1695,15 +1966,26 @@ function renderMemo() {
   const controlsHtml = isCardMode
     ? `<div class="row-between">
          <div class="row-gap">
+           <button class="btn btn-sm ${state.memo.fcBatchSize === 15 ? 'btn-soft' : ''}" data-action="memo-fc-batch">
+             ${state.memo.fcBatchSize === 15 ? '🎯 每次 15 张' : '🎯 全部未背'}
+           </button>
            <button class="btn btn-sm ${state.memo.fcShuffle ? 'btn-soft' : ''}" data-action="memo-fc-shuffle">
-             ${state.memo.fcShuffle ? '顺序：随机乱序' : '顺序：按清单顺序'}
+             ${state.memo.fcShuffle ? '乱序' : '顺序'}
+           </button>
+           <button class="btn btn-sm ${state.memo.fcSwap ? 'btn-soft' : ''}" data-action="memo-fc-swap">
+             ${state.memo.fcSwap ? '🔁 反→正' : '🔁 正→反'}
            </button>
            <button class="btn btn-sm ${state.memo.fcAutoSpeak ? 'btn-soft' : ''}" data-action="memo-fc-autospeak">
-             ${state.memo.fcAutoSpeak ? '🔊 翻卡自动读：开' : '🔊 翻卡自动读：关'}
+             ${state.memo.fcAutoSpeak ? '🔊 自动读：开' : '🔊 自动读：关'}
+           </button>
+           <button class="btn btn-sm" data-action="memo-rate">语速 ${rateLabel}</button>
+           <button class="btn btn-sm ${state.memo.fcAutoPlay ? 'btn-playing' : ''}" data-action="memo-fc-autoplay">
+             ${state.memo.fcAutoPlay ? '⏹ 停止连播' : '🎧 磨耳朵连播'}
            </button>
          </div>
          <div class="row-gap">
-           <button class="btn btn-sm" data-action="memo-fc-review-all">重刷本组全部</button>
+           <button class="btn btn-sm btn-soft" data-action="memo-zen">🧘 沉浸全屏</button>
+           <button class="btn btn-sm" data-action="memo-fc-review-all">重刷本组</button>
            <button class="btn btn-sm" data-action="memo-reset-sec">重置本节</button>
          </div>
        </div>`
@@ -1727,6 +2009,7 @@ function renderMemo() {
                ? `<button class="btn btn-sm" data-action="memo-peek-all">${Object.keys(state.memo.revealed).length ? '全部重新遮挡' : '全部翻开'}</button>`
                : ''
            }
+           <button class="btn btn-sm" data-action="memo-rate">语速 ${rateLabel}</button>
            <select class="select-box" id="memo-filter-sel" aria-label="背诵状态筛选">
              <option value="all" ${state.memo.filter === 'all' ? 'selected' : ''}>全部条目</option>
              <option value="unmastered" ${state.memo.filter === 'unmastered' ? 'selected' : ''}>只看未背会</option>
@@ -1744,7 +2027,8 @@ function renderMemo() {
           <div class="muted">${esc(MEMO.subtitle)}</div>
         </div>
         <div class="row-gap">
-          <span class="badge mono" id="memo-total-badge">总进度 ${totalDone} / ${MEMO_TOTAL} (${pct}%)</span>
+          <span class="badge mono" id="memo-daily-badge">🔥 今日已背 ${state.memo.daily.count} 条</span>
+          <span class="badge badge-muted mono" id="memo-total-badge">总进度 ${totalDone} / ${MEMO_TOTAL} (${pct}%)</span>
           <button class="pill ${!isCardMode ? 'active' : ''}" data-memo-view="list">清单浏览</button>
           <button class="pill ${isCardMode ? 'active' : ''}" data-memo-view="card">⚡ 闪卡专注</button>
         </div>
@@ -1769,15 +2053,158 @@ function refreshMemoListInPlace() {
   }
 }
 
+function handleFlashcardAction(act) {
+  const q = state.memo.fcQueue;
+  if (act === 'flip') {
+    if (!q.length) return;
+    stopMemoAutoPlay();
+    state.memo.fcFlipped = !state.memo.fcFlipped;
+    if (state.memo.fcFlipped && state.memo.fcAutoSpeak) {
+      speakEnglish(extractEnglishForSpeech(MEMO_BY_ID[q[0].id]));
+    }
+    refreshMemoListInPlace();
+  } else if (act === 'retry') {
+    if (!q.length) return;
+    stopMemoAutoPlay();
+    const cur = q.shift();
+    cur._retry = true;
+    const offset = Math.min(q.length, 3 + Math.floor(Math.random() * 3));
+    q.splice(offset, 0, cur);
+    state.memo.fcFlipped = false;
+    refreshMemoListInPlace();
+  } else if (act === 'known') {
+    if (!q.length) return;
+    stopMemoAutoPlay();
+    const cur = q.shift();
+    if (!state.memo.mastered[cur.id]) {
+      bumpMemoDailyCount(1);
+    }
+    state.memo.mastered[cur.id] = true;
+    writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
+    state.memo.fcSessionDone += 1;
+    state.memo.fcFlipped = false;
+    refreshMemoListInPlace();
+    updateMemoCountersInPlace();
+  } else if (act === 'skip') {
+    stopMemoAutoPlay();
+    if (q.length > 1) q.push(q.shift());
+    state.memo.fcFlipped = false;
+    refreshMemoListInPlace();
+  } else if (act === 'next-batch') {
+    stopMemoAutoPlay();
+    buildMemoFlashQueue(false);
+    refreshMemoListInPlace();
+    updateMemoCountersInPlace();
+  } else if (act === 'review-all') {
+    stopMemoAutoPlay();
+    state.memo.fcShuffle = true;
+    saveMemoPrefs();
+    buildMemoFlashQueue(true);
+    render();
+  }
+}
+
+function bindFlashcardSwipe(stage) {
+  let startX = 0;
+  let startY = 0;
+  let dx = 0;
+  let swiping = false;
+  let suppressedClick = false;
+  const hint = document.getElementById('fc-swipe-hint');
+
+  stage.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      dx = 0;
+      swiping = false;
+      suppressedClick = false;
+    },
+    { passive: true }
+  );
+
+  stage.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const curX = e.touches[0].clientX - startX;
+      const curY = e.touches[0].clientY - startY;
+      if (!swiping && Math.abs(curX) > 14 && Math.abs(curX) > Math.abs(curY) * 1.2) {
+        swiping = true;
+        stage.classList.add('swiping');
+      }
+      if (!swiping) return;
+      dx = curX;
+      stage.style.transform = `translateX(${dx * 0.55}px) rotate(${dx * 0.02}deg)`;
+      stage.classList.toggle('swipe-ok', dx >= 32);
+      stage.classList.toggle('swipe-retry', dx <= -32);
+      if (hint) {
+        if (dx >= 65) hint.textContent = '👉 松手标记「✓ 已背会」';
+        else if (dx <= -65) hint.textContent = '👈 松手「还没熟 · 稍后重来」';
+        else hint.textContent = '';
+      }
+    },
+    { passive: true }
+  );
+
+  stage.addEventListener('touchend', () => {
+    if (!swiping) return;
+    suppressedClick = true;
+    stage.classList.remove('swiping', 'swipe-ok', 'swipe-retry');
+    stage.style.transform = '';
+    if (hint) hint.textContent = '';
+    if (dx >= 65) handleFlashcardAction('known');
+    else if (dx <= -65) handleFlashcardAction('retry');
+    setTimeout(() => { suppressedClick = false; }, 120);
+  });
+
+  stage.addEventListener(
+    'click',
+    (e) => {
+      if (suppressedClick) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    },
+    true
+  );
+}
+
 function bindMemoListEvents() {
   const scope = document.getElementById('memo-list-root');
   if (!scope) return;
+
+  const fcStage = scope.querySelector('#fc-stage');
+  if (fcStage) bindFlashcardSwipe(fcStage);
 
   scope.querySelectorAll('[data-memo-speak]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       const item = MEMO_BY_ID[el.dataset.memoSpeak];
       speakEnglish(extractEnglishForSpeech(item));
+    });
+  });
+
+  scope.querySelectorAll('[data-memo-star]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = el.dataset.memoStar;
+      const nextStar = !state.memo.starred[id];
+      if (nextStar) state.memo.starred[id] = true;
+      else delete state.memo.starred[id];
+      writeLocalJson(LS_KEYS.memoStarred, state.memo.starred);
+
+      el.classList.toggle('btn-star', nextStar);
+      el.textContent = nextStar ? '⭐' : '☆';
+      el.title = nextStar ? '取消星标' : '标为考前重点';
+
+      if (state.memo.secId === '__starred__') {
+        state.memo.fcScopeKey = '';
+        refreshMemoListInPlace();
+      }
+      updateMemoCountersInPlace();
     });
   });
 
@@ -1811,8 +2238,12 @@ function bindMemoListEvents() {
       e.stopPropagation();
       const id = el.dataset.memoToggle;
       const nextDone = !state.memo.mastered[id];
-      if (nextDone) state.memo.mastered[id] = true;
-      else delete state.memo.mastered[id];
+      if (nextDone) {
+        state.memo.mastered[id] = true;
+        bumpMemoDailyCount(1);
+      } else {
+        delete state.memo.mastered[id];
+      }
       writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
 
       const card = el.closest('[data-memo-card]');
@@ -1831,10 +2262,12 @@ function bindMemoListEvents() {
   scope.querySelectorAll('[data-memo-jump]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
+      stopMemoAutoPlay();
       state.memo.secId = el.dataset.memoJump;
       state.memo.grpId = 'all';
       state.memo.query = '';
       state.memo.fcScopeKey = '';
+      saveMemoPrefs();
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
@@ -1843,43 +2276,7 @@ function bindMemoListEvents() {
   scope.querySelectorAll('[data-fc-action]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const act = el.dataset.fcAction;
-      const q = state.memo.fcQueue;
-      if (act === 'flip') {
-        if (!q.length) return;
-        state.memo.fcFlipped = !state.memo.fcFlipped;
-        if (state.memo.fcFlipped && state.memo.fcAutoSpeak) {
-          speakEnglish(extractEnglishForSpeech(MEMO_BY_ID[q[0].id]));
-        }
-        refreshMemoListInPlace();
-      } else if (act === 'retry') {
-        if (!q.length) return;
-        const cur = q.shift();
-        cur._retry = true;
-        const offset = Math.min(q.length, 3 + Math.floor(Math.random() * 3));
-        q.splice(offset, 0, cur);
-        state.memo.fcFlipped = false;
-        refreshMemoListInPlace();
-      } else if (act === 'known') {
-        if (!q.length) return;
-        const cur = q.shift();
-        state.memo.mastered[cur.id] = true;
-        writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
-        state.memo.fcSessionDone += 1;
-        state.memo.fcFlipped = false;
-        refreshMemoListInPlace();
-        updateMemoCountersInPlace();
-      } else if (act === 'skip') {
-        if (q.length > 1) {
-          q.push(q.shift());
-        }
-        state.memo.fcFlipped = false;
-        refreshMemoListInPlace();
-      } else if (act === 'review-all') {
-        state.memo.fcShuffle = true;
-        buildMemoFlashQueue(true);
-        render();
-      }
+      handleFlashcardAction(el.dataset.fcAction);
     });
   });
 }
@@ -1887,6 +2284,9 @@ function bindMemoListEvents() {
 function render() {
   const root = document.getElementById('app');
   if (!root) return;
+  const zenActive = state.mode === 'memo' && state.memo.viewMode === 'card' && state.memo.zenMode;
+  document.body.classList.toggle('zen-mode', zenActive);
+
   let body = '';
   if (state.mode === 'drill') body = renderDrill();
   else if (state.mode === 'mock') body = renderMock();
@@ -1901,6 +2301,10 @@ function render() {
 function bindEvents() {
   document.querySelectorAll('[data-mode]').forEach((el) => {
     el.addEventListener('click', () => {
+      if (el.dataset.mode !== 'memo') {
+        stopMemoAutoPlay();
+        state.memo.zenMode = false;
+      }
       state.mode = el.dataset.mode;
       if (state.mode === 'mock' && !state.mock.questions.length) initMockExam();
       else render();
@@ -2147,47 +2551,97 @@ function bindEvents() {
   // Memorization checklist controls
   document.querySelectorAll('[data-memo-view]').forEach((el) => {
     el.addEventListener('click', () => {
+      stopMemoAutoPlay();
       state.memo.viewMode = el.dataset.memoView;
       if (state.memo.viewMode === 'card') {
         state.memo.query = '';
         buildMemoFlashQueue(false);
+      } else {
+        state.memo.zenMode = false;
       }
+      saveMemoPrefs();
       render();
     });
   });
 
   document.querySelectorAll('[data-memo-sec]').forEach((el) => {
     el.addEventListener('click', () => {
+      stopMemoAutoPlay();
       state.memo.secId = el.dataset.memoSec;
       state.memo.grpId = 'all';
       state.memo.query = '';
       state.memo.revealed = {};
       state.memo.fcScopeKey = '';
+      saveMemoPrefs();
       render();
     });
   });
 
   document.querySelectorAll('[data-memo-grp]').forEach((el) => {
     el.addEventListener('click', () => {
+      stopMemoAutoPlay();
       state.memo.grpId = el.dataset.memoGrp;
       state.memo.revealed = {};
       state.memo.fcScopeKey = '';
+      saveMemoPrefs();
       render();
     });
   });
 
-  document.querySelector('[data-action="memo-fc-shuffle"]')?.addEventListener('click', () => {
-    state.memo.fcShuffle = !state.memo.fcShuffle;
+  document.querySelector('[data-action="memo-fc-batch"]')?.addEventListener('click', () => {
+    stopMemoAutoPlay();
+    state.memo.fcBatchSize = state.memo.fcBatchSize === 15 ? 0 : 15;
+    saveMemoPrefs();
     buildMemoFlashQueue(false);
+    render();
+  });
+
+  document.querySelector('[data-action="memo-fc-shuffle"]')?.addEventListener('click', () => {
+    stopMemoAutoPlay();
+    state.memo.fcShuffle = !state.memo.fcShuffle;
+    saveMemoPrefs();
+    buildMemoFlashQueue(false);
+    render();
+  });
+
+  document.querySelector('[data-action="memo-fc-swap"]')?.addEventListener('click', () => {
+    stopMemoAutoPlay();
+    state.memo.fcSwap = !state.memo.fcSwap;
+    state.memo.fcFlipped = false;
+    saveMemoPrefs();
     render();
   });
 
   document.querySelector('[data-action="memo-fc-autospeak"]')?.addEventListener('click', () => {
     state.memo.fcAutoSpeak = !state.memo.fcAutoSpeak;
+    saveMemoPrefs();
+    render();
+  });
+
+  document.querySelector('[data-action="memo-rate"]')?.addEventListener('click', () => {
+    const rates = [0.75, 0.95, 1.15];
+    const idx = rates.indexOf(state.memo.speechRate);
+    state.memo.speechRate = rates[(idx + 1) % rates.length];
+    saveMemoPrefs();
+    render();
+  });
+
+  document.querySelector('[data-action="memo-fc-autoplay"]')?.addEventListener('click', () => {
+    if (state.memo.fcAutoPlay) {
+      stopMemoAutoPlay();
+      render();
+    } else {
+      startMemoAutoPlay();
+    }
+  });
+
+  document.querySelector('[data-action="memo-zen"]')?.addEventListener('click', () => {
+    state.memo.zenMode = !state.memo.zenMode;
     render();
   });
 
   document.querySelector('[data-action="memo-fc-review-all"]')?.addEventListener('click', () => {
+    stopMemoAutoPlay();
     buildMemoFlashQueue(true);
     render();
   });
@@ -2232,6 +2686,7 @@ function bindEvents() {
   }
 
   document.querySelector('[data-action="memo-reset-sec"]')?.addEventListener('click', () => {
+    stopMemoAutoPlay();
     const items = getMemoScopedItems();
     items.forEach((it) => { delete state.memo.mastered[it.id]; });
     writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
@@ -2257,13 +2712,18 @@ document.addEventListener('keydown', (e) => {
     if (!scope) return;
     if (e.code === 'Space') {
       e.preventDefault();
-      scope.querySelector('[data-fc-action="flip"]')?.click();
+      handleFlashcardAction('flip');
     } else if (k === 'r') {
       scope.querySelector('[data-memo-speak]')?.click();
+    } else if (k === 's') {
+      scope.querySelector('[data-memo-star]')?.click();
+    } else if (k === 'escape' && state.memo.zenMode) {
+      state.memo.zenMode = false;
+      render();
     } else if (state.memo.fcFlipped && (k === '1' || k === 'arrowleft')) {
-      scope.querySelector('[data-fc-action="retry"]')?.click();
+      handleFlashcardAction('retry');
     } else if (state.memo.fcFlipped && (k === '2' || k === 'arrowright' || k === 'enter')) {
-      scope.querySelector('[data-fc-action="known"]')?.click();
+      handleFlashcardAction('known');
     }
     return;
   }
