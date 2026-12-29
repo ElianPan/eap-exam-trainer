@@ -633,3 +633,128 @@ body {
   color: var(--success);
 }
 
+.btn-warn {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.btn-success {
+  border-color: var(--success);
+  background: var(--success);
+  color: #ffffff;
+}
+
+.memo-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.memo-hl {
+  background: var(--warning-soft);
+  color: var(--warning);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-weight: 700;
+}
+
+.memo-bad {
+  color: var(--error);
+  font-weight: 700;
+}
+
+.memo-ok {
+  color: var(--success);
+  font-weight: 700;
+}
+
+/* Flashcard focus mode */
+.fc-stage {
+  background: var(--surface-2);
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  padding: 18px 16px;
+  min-height: 230px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.fc-stage:hover {
+  border-color: var(--primary);
+}
+
+.fc-stage.flipped {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.fc-front {
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.fc-prompt-hint {
+  text-align: center;
+  padding: 14px 10px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13.5px;
+  user-select: none;
+}
+
+.fc-answer {
+  border-top: 1px dashed var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fc-back-text {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.65;
+  color: var(--text);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.fc-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.fc-actions .btn {
+  min-height: 48px;
+  font-size: 14px;
+  border-radius: 12px;
+}
+
+.fc-done-box {
+  background: var(--success-soft);
+  border: 1.5px solid var(--success);
+  border-radius: 16px;
+  padding: 26px 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+
