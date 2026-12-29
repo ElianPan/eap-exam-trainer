@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.*
+firebase-applet-config.json
+.firebaserc
+*.log
+.DS_Store
+bun.lock

@@ -1,0 +1,1578 @@
+import './styles.css';
+import BANK from './data/objective_bank.json';
+import {
+  isCloudEnabled,
+  auth,
+  db,
+  OperationType,
+  handleFirestoreError,
+  getStandaloneUrl,
+  isEmbeddedPreview,
+  signInWithGoogle,
+  signOutUser,
+  onAuthStateChanged,
+  collection,
+  doc,
+  query,
+  where,
+  onSnapshot,
+  setDoc,
+  addDoc,
+  deleteDoc,
+  serverTimestamp,
+} from './firebase.js';
+
+// ===================== BANK METADATA =====================
+const P1_COUNT = BANK.part1.length;
+const P2_COUNT = BANK.part2.length;
+const P3_COUNT = BANK.part3.length;
+const P4_PASSAGE_COUNT = BANK.part4.length;
+const P4_COUNT = BANK.part4.reduce((sum, p) => sum + p.questions.length, 0);
+const TOTAL_COUNT = P1_COUNT + P2_COUNT + P3_COUNT + P4_COUNT;
+
+// ===================== LOCAL STORAGE FALLBACK =====================
+const LS_KEYS = {
+  progress: 'eap_trainer_v1_progress',
+  mistakes: 'eap_trainer_v1_mistakes',
+  attempts: 'eap_trainer_v1_attempts',
+};
+
+function emptyProgress() {
+  return {
+    p1Correct: 0, p1Total: 0,
+    p2Correct: 0, p2Total: 0,
+    p3Correct: 0, p3Total: 0,
+    p4Correct: 0, p4Total: 0,
+  };
+}
+
+function readLocalJson(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore quota or private-mode errors
+  }
+}
+
+// ===================== STATE =====================
+const state = {
+  user: null,
+  authReady: !isCloudEnabled,
+  authNotice: null, // { type: 'warn' | 'err', text, showStandaloneLink }
+  syncNotice: null,
+  theme: null, // null = system, 'light', 'dark'
+
+  mode: 'drill', // 'drill' | 'mock' | 'mistakes' | 'stats'
+
+  progress: isCloudEnabled ? emptyProgress() : readLocalJson(LS_KEYS.progress, emptyProgress()),
+  mistakes: isCloudEnabled ? {} : readLocalJson(LS_KEYS.mistakes, {}),
+  examAttempts: isCloudEnabled ? [] : readLocalJson(LS_KEYS.attempts, []),
+
+  // Active in-session drill state
+  drillPart: 'p1',
+  drillFilter: 'all',
+  drillQueue: [],
+  drillIdx: 0,
+  drillStreak: 0,
+  drillSelected: null,
+  drillShowHint: false,
+
+  // Part IV reading drill state
+  readingIdx: 0,
+  readingShowPassageMobile: true,
+  readingShowZh: false,
+  readingEvidencePara: -1,
+  readingAnswers: {},
+
+  // Timed mock exam state
+  mock: {
+    questions: [],
+    answers: {},
+    flags: {},
+    idx: 0,
+    submitted: false,
+    savedToCloud: false,
+    showPassageZh: false,
+    secsLeft: 65 * 60,
+    running: false,
+    timerId: null,
+    result: null,
+    secOffsets: { 1: 0, 2: 0, 3: 0, 4: 0 },
+    maxScores: { s1: 15, s2: 10, s3: 15, s4: 30, total: 70 },
+  },
+
+  // Mistake notebook drill state
+  mistakeDrill: {
+    active: false,
+    queue: [],
+    idx: 0,
+    selected: null,
+  },
+};
+
+let unsubProgress = null;
+let unsubMistakes = null;
+let unsubAttempts = null;
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function canPersistPersonalData() {
+  return !isCloudEnabled || !!auth?.currentUser;
+}
+
+// ===================== QUESTION BUILDERS =====================
+const PROMPT_ZH_MAP = {};
+BANK.part1.forEach((x) => { if (x.promptZh) PROMPT_ZH_MAP[x.id] = x.promptZh; });
+BANK.part3.forEach((x) => { if (x.promptZh) PROMPT_ZH_MAP[x.id] = x.promptZh; });
+BANK.part4.forEach((p) => p.questions.forEach((q) => { if (q.promptZh) PROMPT_ZH_MAP[q.id] = q.promptZh; }));
+
+function lookupPromptZh(id) {
+  return PROMPT_ZH_MAP[id] || '';
+}
+
+function renderPromptZh(zh) {
+  if (!zh) return '';
+  return `<div class="prompt-zh"><strong>题干翻译：</strong>${esc(zh)}</div>`;
+}
+
+function makeP1(item) {
+  const dists = shuffle(BANK.part1.filter((x) => x.answer !== item.answer))
+    .slice(0, 3)
+    .map((x) => x.answer);
+  return {
+    id: item.id,
+    part: 'p1',
+    meta: `Part I · Unit ${item.unit} (${item.group})`,
+    instruction: 'Choose the word that best matches the definition:',
+    prompt: item.def,
+    promptZh: item.promptZh || '',
+    options: shuffle([item.answer, ...dists]),
+    answer: item.answer,
+    explain: `正确答案：${item.answer}（${item.zh}）= ${item.def}`,
+  };
+}
+
+function makeP2(item) {
+  return {
+    id: item.id,
+    part: 'p2',
+    meta: `Part II · ${item.source}`,
+    instruction: 'Choose the word which is NOT synonymous to the others:',
+    prompt: '以下 4 个词中，哪一个「不是」其余三个词的同义词？',
+    promptZh: '',
+    options: shuffle(item.options),
+    answer: item.answer,
+    explain: item.explain,
+  };
+}
+
+function makeP3(item) {
+  return {
+    id: item.id,
+    part: 'p3',
+    meta: `Part III · ${item.source}`,
+    instruction: 'Choose the ONE choice that best completes the sentence:',
+    prompt: item.sentence,
+    promptZh: item.promptZh || '',
+    clue: item.clue,
+    options: shuffle(item.options),
+    answer: item.answer,
+    explain: `正确答案：${item.answer}。${item.explain}`,
+  };
+}
+
+function lookupOptionsForMistake(m) {
+  if (m.part === 'p1') {
+    const found = BANK.part1.find((x) => x.id === m.questionId);
+    if (found) return makeP1(found).options;
+  } else if (m.part === 'p2') {
+    const found = BANK.part2.find((x) => x.id === m.questionId);
+    if (found) return shuffle(found.options);
+  } else if (m.part === 'p3') {
+    const found = BANK.part3.find((x) => x.id === m.questionId);
+    if (found) return shuffle(found.options);
+  } else if (m.part === 'p4') {
+    for (const p of BANK.part4) {
+      const q = p.questions.find((x) => x.id === m.questionId);
+      if (q) return shuffle(q.options);
+    }
+  }
+  return [m.answer];
+}
+
+// ===================== CLOUD SYNC & STORAGE =====================
+function teardownListeners() {
+  unsubProgress?.();
+  unsubMistakes?.();
+  unsubAttempts?.();
+  unsubProgress = null;
+  unsubMistakes = null;
+  unsubAttempts = null;
+}
+
+function attachUserListeners(user) {
+  if (!isCloudEnabled || !db) return;
+  teardownListeners();
+  const uid = user.uid;
+
+  unsubProgress = onSnapshot(
+    doc(db, 'studyProgress', uid),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        state.progress = {
+          p1Correct: Number(d.p1Correct || 0),
+          p1Total: Number(d.p1Total || 0),
+          p2Correct: Number(d.p2Correct || 0),
+          p2Total: Number(d.p2Total || 0),
+          p3Correct: Number(d.p3Correct || 0),
+          p3Total: Number(d.p3Total || 0),
+          p4Correct: Number(d.p4Correct || 0),
+          p4Total: Number(d.p4Total || 0),
+        };
+      } else {
+        state.progress = emptyProgress();
+      }
+      render();
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, `studyProgress/${uid}`);
+      } catch {
+        state.syncNotice = '同步学习进度时遇到权限或网络问题，请稍后刷新重试。';
+        render();
+      }
+    }
+  );
+
+  const qMistakes = query(collection(db, 'mistakes'), where('ownerId', '==', uid));
+  unsubMistakes = onSnapshot(
+    qMistakes,
+    (snap) => {
+      const next = {};
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        next[d.questionId] = { docId: docSnap.id, ...d };
+      });
+      state.mistakes = next;
+      render();
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'mistakes');
+      } catch {
+        state.syncNotice = '读取云端错题本失败，请稍后重试。';
+        render();
+      }
+    }
+  );
+
+  const qAttempts = query(collection(db, 'examAttempts'), where('ownerId', '==', uid));
+  unsubAttempts = onSnapshot(
+    qAttempts,
+    (snap) => {
+      const list = [];
+      snap.forEach((docSnap) => {
+        list.push({ id: docSnap.id, ...docSnap.data() });
+      });
+      list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      state.examAttempts = list;
+      render();
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'examAttempts');
+      } catch {
+        state.syncNotice = '读取历史模考记录失败，请稍后重试。';
+        render();
+      }
+    }
+  );
+}
+
+if (isCloudEnabled && auth) {
+  onAuthStateChanged(auth, (user) => {
+    state.user = user;
+    state.authReady = true;
+    state.authNotice = null;
+    if (user) {
+      attachUserListeners(user);
+    } else {
+      teardownListeners();
+      state.mistakes = {};
+      state.examAttempts = [];
+      state.progress = emptyProgress();
+    }
+    render();
+  });
+}
+
+async function ensureSignedInForSave() {
+  if (!isCloudEnabled) return { uid: 'local' };
+  if (auth.currentUser) return auth.currentUser;
+  const res = await signInWithGoogle();
+  if (res.redirected) return null;
+  if (res.user) {
+    state.authNotice = null;
+    return res.user;
+  }
+  state.authNotice = {
+    type: res.needsStandalone ? 'warn' : 'err',
+    text: res.needsStandalone
+      ? '当前窗口拦截了登录弹窗或处于内嵌预览，请点击右侧按钮在浏览器新标签页打开后登录。'
+      : `登录未完成（${res.errorCode || '请重试'}）。如刚上线，请等待约 60 秒后刷新重试。`,
+    showStandaloneLink: res.needsStandalone,
+  };
+  render();
+  return null;
+}
+
+async function persistProgressDelta(deltas) {
+  const nextCounts = {
+    p1Correct: Math.min(100000, state.progress.p1Correct + (deltas.p1Correct || 0)),
+    p1Total: Math.min(100000, state.progress.p1Total + (deltas.p1Total || 0)),
+    p2Correct: Math.min(100000, state.progress.p2Correct + (deltas.p2Correct || 0)),
+    p2Total: Math.min(100000, state.progress.p2Total + (deltas.p2Total || 0)),
+    p3Correct: Math.min(100000, state.progress.p3Correct + (deltas.p3Correct || 0)),
+    p3Total: Math.min(100000, state.progress.p3Total + (deltas.p3Total || 0)),
+    p4Correct: Math.min(100000, state.progress.p4Correct + (deltas.p4Correct || 0)),
+    p4Total: Math.min(100000, state.progress.p4Total + (deltas.p4Total || 0)),
+  };
+
+  if (!isCloudEnabled) {
+    state.progress = nextCounts;
+    writeLocalJson(LS_KEYS.progress, nextCounts);
+    render();
+    return;
+  }
+
+  const user = auth.currentUser;
+  if (!user) return;
+  const uid = user.uid;
+  try {
+    await setDoc(doc(db, 'studyProgress', uid), {
+      ownerId: uid,
+      ...nextCounts,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `studyProgress/${uid}`);
+  }
+}
+
+async function saveMistakeDoc(q, requireSignIn = false) {
+  const safeQid = String(q.id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  const prevCount = state.mistakes[safeQid]?.wrongCount || 0;
+  const basePayload = {
+    questionId: safeQid,
+    part: q.part,
+    meta: String(q.meta || '').slice(0, 160),
+    prompt: String(q.prompt || '').slice(0, 800),
+    answer: String(q.answer || '').slice(0, 240),
+    explain: String(q.explain || '').slice(0, 800),
+    wrongCount: Math.min(999, prevCount + 1),
+  };
+
+  if (!isCloudEnabled) {
+    state.mistakes = {
+      ...state.mistakes,
+      [safeQid]: { docId: `local_${safeQid}`, ...basePayload, updatedAt: Date.now() },
+    };
+    writeLocalJson(LS_KEYS.mistakes, state.mistakes);
+    render();
+    return true;
+  }
+
+  const user = requireSignIn ? await ensureSignedInForSave() : auth.currentUser;
+  if (!user) return false;
+  const uid = user.uid;
+  const docId = `${uid}_${safeQid}`;
+  try {
+    await setDoc(doc(db, 'mistakes', docId), {
+      ownerId: uid,
+      ...basePayload,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `mistakes/${docId}`);
+  }
+}
+
+async function removeMistakeDoc(questionId) {
+  if (!isCloudEnabled) {
+    const next = { ...state.mistakes };
+    delete next[questionId];
+    state.mistakes = next;
+    writeLocalJson(LS_KEYS.mistakes, state.mistakes);
+    render();
+    return;
+  }
+
+  const user = auth.currentUser;
+  if (!user) return;
+  const existing = state.mistakes[questionId];
+  const docId = existing?.docId || `${user.uid}_${questionId}`;
+  try {
+    await deleteDoc(doc(db, 'mistakes', docId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `mistakes/${docId}`);
+  }
+}
+
+async function saveExamAttemptDoc(resObj, wrongList) {
+  if (!isCloudEnabled) {
+    const localRecord = {
+      id: `local_${Date.now()}`,
+      totalScore: resObj.total,
+      part1Score: resObj.s1,
+      part2Score: resObj.s2,
+      part3Score: resObj.s3,
+      part4Score: resObj.s4,
+      maxTotal: resObj.maxTotal,
+      maxS1: resObj.maxS1,
+      maxS2: resObj.maxS2,
+      maxS3: resObj.maxS3,
+      maxS4: resObj.maxS4,
+      answeredCount: resObj.answered,
+      durationSeconds: resObj.elapsed,
+      createdAt: { seconds: Math.floor(Date.now() / 1000) },
+    };
+    state.examAttempts = [localRecord, ...state.examAttempts].slice(0, 30);
+    writeLocalJson(LS_KEYS.attempts, state.examAttempts);
+    await persistProgressDelta(resObj.deltas);
+    for (const wq of wrongList) {
+      await saveMistakeDoc(wq, false);
+    }
+    state.mock.savedToCloud = true;
+    state.syncNotice = '本次模考成绩与错题已保存至本地浏览器！';
+    render();
+    return true;
+  }
+
+  const user = await ensureSignedInForSave();
+  if (!user) return false;
+  const uid = user.uid;
+  const payload = {
+    ownerId: uid,
+    totalScore: resObj.total,
+    part1Score: resObj.s1,
+    part2Score: resObj.s2,
+    part3Score: resObj.s3,
+    part4Score: resObj.s4,
+    answeredCount: resObj.answered,
+    durationSeconds: resObj.elapsed,
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await addDoc(collection(db, 'examAttempts'), payload);
+    await persistProgressDelta(resObj.deltas);
+    for (const wq of wrongList) {
+      await saveMistakeDoc(wq, false);
+    }
+    state.mock.savedToCloud = true;
+    state.syncNotice = '本次模考成绩与错题已同步至你的账号！';
+    render();
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'examAttempts');
+  }
+}
+
+async function resetCloudProgress() {
+  if (!isCloudEnabled) {
+    state.progress = emptyProgress();
+    writeLocalJson(LS_KEYS.progress, state.progress);
+    render();
+    return;
+  }
+
+  const user = await ensureSignedInForSave();
+  if (!user) return;
+  const uid = user.uid;
+  try {
+    await setDoc(doc(db, 'studyProgress', uid), {
+      ownerId: uid,
+      ...emptyProgress(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `studyProgress/${uid}`);
+  }
+}
+
+// ===================== DYNAMIC FILTERS & DRILL LOGIC =====================
+function extractSourcePrefix(source) {
+  return String(source || '').split(/\s*[·:]\s*/)[0].trim();
+}
+
+function buildDynamicFilters() {
+  const p1Units = [...new Set(BANK.part1.map((x) => String(x.unit)))].sort((a, b) => Number(a) - Number(b));
+  const p1Filters = [['all', `全部 ${P1_COUNT} 题`]].concat(
+    p1Units.map((u) => [u, `Unit ${u} (${BANK.part1.filter((x) => String(x.unit) === u).length})`])
+  );
+
+  const oddCount = BANK.part2.filter((x) => x.id.startsWith('p2_odd')).length;
+  const grpCount = BANK.part2.filter((x) => x.id.startsWith('p2_grp')).length;
+  const p2Filters = [['all', `全部 ${P2_COUNT} 题`]];
+  if (oddCount) p2Filters.push(['odd', `非同义专项 (${oddCount})`]);
+  if (grpCount) p2Filters.push(['grp', `同义词群混测 (${grpCount})`]);
+
+  const p3Prefixes = [...new Set(BANK.part3.map((x) => extractSourcePrefix(x.source)).filter(Boolean))];
+  const p3Filters = [['all', `全部 ${P3_COUNT} 题`]].concat(
+    p3Prefixes.map((pref) => [
+      pref,
+      `${pref} (${BANK.part3.filter((x) => extractSourcePrefix(x.source) === pref).length})`,
+    ])
+  );
+
+  return { p1: p1Filters, p2: p2Filters, p3: p3Filters };
+}
+
+const FILTERS = buildDynamicFilters();
+
+function rebuildDrillQueue() {
+  const f = state.drillFilter;
+  if (state.drillPart === 'p1') {
+    state.drillQueue = shuffle(BANK.part1.filter((x) => f === 'all' || String(x.unit) === f)).map(makeP1);
+  } else if (state.drillPart === 'p2') {
+    state.drillQueue = shuffle(
+      BANK.part2.filter((x) => f === 'all' || (f === 'odd' ? x.id.startsWith('p2_odd') : x.id.startsWith('p2_grp')))
+    ).map(makeP2);
+  } else if (state.drillPart === 'p3') {
+    state.drillQueue = shuffle(
+      BANK.part3.filter((x) => f === 'all' || extractSourcePrefix(x.source) === f)
+    ).map(makeP3);
+  }
+  state.drillIdx = 0;
+  state.drillSelected = null;
+  state.drillShowHint = false;
+}
+
+async function answerDrill(opt) {
+  if (state.drillSelected !== null) return;
+  const q = state.drillQueue[state.drillIdx % state.drillQueue.length];
+  state.drillSelected = opt;
+  const ok = opt === q.answer;
+  state.drillStreak = ok ? state.drillStreak + 1 : 0;
+  render();
+
+  if (canPersistPersonalData()) {
+    try {
+      await persistProgressDelta({ [`${q.part}Total`]: 1, [`${q.part}Correct`]: ok ? 1 : 0 });
+      if (!ok) await saveMistakeDoc(q, false);
+    } catch {
+      state.syncNotice = '同步答题记录时出错，请检查网络或重新登录。';
+      render();
+    }
+  }
+}
+
+// ===================== MOCK EXAM LOGIC =====================
+function initMockExam() {
+  if (state.mock.timerId) clearInterval(state.mock.timerId);
+  const q1 = shuffle(BANK.part1).slice(0, 15).map((x) => ({ ...makeP1(x), pts: 1, sec: 1 }));
+  const q2 = shuffle(BANK.part2).slice(0, 10).map((x) => ({ ...makeP2(x), pts: 1, sec: 2 }));
+  const q3 = shuffle(BANK.part3).slice(0, 15).map((x) => ({ ...makeP3(x), pts: 1, sec: 3 }));
+  const q4 = [];
+  BANK.part4.slice(0, 3).forEach((p, pi) => {
+    p.questions.forEach((q, qi) => {
+      q4.push({
+        id: q.id,
+        part: 'p4',
+        sec: 4,
+        pts: 2,
+        meta: `Part IV · Passage ${pi + 1} Q${qi + 1} (${q.type})`,
+        instruction: 'Read the passage and choose the best choice (2 pts):',
+        passage: p,
+        evidence_para: q.evidence_para,
+        prompt: q.prompt,
+        promptZh: q.promptZh || '',
+        options: q.options,
+        answer: q.answer,
+        explain: q.explain,
+      });
+    });
+  });
+
+  const s1Max = q1.length;
+  const s2Max = q2.length;
+  const s3Max = q3.length;
+  const s4Max = q4.length * 2;
+  const secOffsets = {
+    1: 0,
+    2: q1.length,
+    3: q1.length + q2.length,
+    4: q1.length + q2.length + q3.length,
+  };
+
+  state.mock = {
+    questions: [...q1, ...q2, ...q3, ...q4],
+    answers: {},
+    flags: {},
+    idx: 0,
+    submitted: false,
+    savedToCloud: false,
+    showPassageZh: false,
+    secsLeft: 65 * 60,
+    running: true,
+    timerId: null,
+    result: null,
+    secOffsets,
+    maxScores: { s1: s1Max, s2: s2Max, s3: s3Max, s4: s4Max, total: s1Max + s2Max + s3Max + s4Max },
+  };
+  state.mock.timerId = setInterval(() => {
+    if (!state.mock.running || state.mock.submitted) return;
+    state.mock.secsLeft = Math.max(0, state.mock.secsLeft - 1);
+    const el = document.getElementById('mock-timer-val');
+    if (el) el.textContent = fmtClock(state.mock.secsLeft);
+    if (state.mock.secsLeft === 0) submitMock();
+  }, 1000);
+  render();
+}
+
+function fmtClock(secs) {
+  const m = String(Math.floor(secs / 60)).padStart(2, '0');
+  const s = String(secs % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+async function submitMock() {
+  if (state.mock.submitted) return;
+  state.mock.submitted = true;
+  state.mock.running = false;
+
+  let s1 = 0, s2 = 0, s3 = 0, s4 = 0, total = 0;
+  const deltas = { p1Correct: 0, p1Total: 0, p2Correct: 0, p2Total: 0, p3Correct: 0, p3Total: 0, p4Correct: 0, p4Total: 0 };
+  const wrongList = [];
+
+  state.mock.questions.forEach((q, i) => {
+    const ok = state.mock.answers[i] === q.answer;
+    deltas[`${q.part}Total`] += 1;
+    if (ok) {
+      total += q.pts;
+      deltas[`${q.part}Correct`] += 1;
+      if (q.sec === 1) s1 += q.pts;
+      if (q.sec === 2) s2 += q.pts;
+      if (q.sec === 3) s3 += q.pts;
+      if (q.sec === 4) s4 += q.pts;
+    } else {
+      wrongList.push(q);
+    }
+  });
+
+  const elapsed = 65 * 60 - state.mock.secsLeft;
+  const ms = state.mock.maxScores;
+  state.mock.result = {
+    total, s1, s2, s3, s4,
+    maxTotal: ms.total,
+    maxS1: ms.s1,
+    maxS2: ms.s2,
+    maxS3: ms.s3,
+    maxS4: ms.s4,
+    answered: Object.keys(state.mock.answers).length,
+    elapsed,
+    deltas,
+    wrongList,
+  };
+  render();
+
+  if (canPersistPersonalData()) {
+    await saveExamAttemptDoc(state.mock.result, wrongList);
+  }
+}
+
+// ===================== RENDERERS =====================
+function renderHeader() {
+  const p = state.progress;
+  const totT = p.p1Total + p.p2Total + p.p3Total + p.p4Total;
+  const totC = p.p1Correct + p.p2Correct + p.p3Correct + p.p4Correct;
+  const accStr = totT ? `${Math.round((totC / totT) * 100)}%` : '--';
+  const mCnt = Object.keys(state.mistakes).length;
+
+  const authBtn = !isCloudEnabled
+    ? `<span class="badge badge-muted">本地离线模式</span>`
+    : state.user
+    ? `<div class="row-gap">
+         <span class="badge badge-muted">${esc(state.user.displayName || state.user.email || '已登录')}</span>
+         <button class="btn btn-sm" data-action="signout">退出</button>
+       </div>`
+    : `<button class="btn btn-primary btn-sm" data-action="signin">Google 登录同步错题</button>`;
+
+  const standaloneLink = isCloudEnabled && (isEmbeddedPreview() || state.authNotice?.showStandaloneLink)
+    ? `<a class="btn btn-sm btn-soft" href="${esc(getStandaloneUrl())}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>`
+    : '';
+
+  const noticeHtml = state.authNotice
+    ? `<div class="alert-banner ${state.authNotice.type === 'err' ? 'err' : ''}" role="alert">
+         <span>${esc(state.authNotice.text)}</span>
+         ${standaloneLink}
+       </div>`
+    : '';
+
+  const syncHtml = state.syncNotice
+    ? `<div class="alert-banner" role="status">
+         <span>${esc(state.syncNotice)}</span>
+         <button class="btn btn-sm" data-action="dismiss-sync">知道了</button>
+       </div>`
+    : '';
+
+  return `
+    <header class="card stack">
+      <div class="row-between">
+        <div>
+          <div class="row-gap" style="margin-bottom:4px;">
+            <span class="badge">前 70% 全客观单选</span>
+            <span class="badge badge-muted">共 ${TOTAL_COUNT} 题 · 手机优化</span>
+          </div>
+          <h1 class="title">学术英语 · Part I–IV 客观单选训练</h1>
+          <p class="subtitle">I 英英释义(15%) · II 非同义词(10%) · III 挖空搭配(15%) · IV 学术阅读(30%)</p>
+        </div>
+        <div class="row-gap">
+          <button class="btn btn-sm" data-action="toggle-theme" aria-label="切换深浅色">${state.theme === 'dark' ? '浅色' : '深色'}</button>
+          ${authBtn}
+        </div>
+      </div>
+
+      ${noticeHtml}
+      ${syncHtml}
+
+      <div class="row-between">
+        <nav class="tabs" role="tablist">
+          <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill">专项刷题</button>
+          <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分限时模考</button>
+          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题急救本 (${mCnt})</button>
+          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">成绩预测与记录</button>
+        </nav>
+        <div class="kpi-strip">
+          <div class="kpi-box"><div class="kpi-lbl">${isCloudEnabled ? '云端正确率' : '累计正确率'}</div><div class="kpi-val">${accStr}</div></div>
+          <div class="kpi-box"><div class="kpi-lbl">待清错题</div><div class="kpi-val" style="color:var(--error)">${mCnt}</div></div>
+        </div>
+      </div>
+    </header>
+  `;
+}
+
+function renderDrill() {
+  const partBtns = [
+    ['p1', `Part I 释义 (${P1_COUNT})`],
+    ['p2', `Part II 非同义 (${P2_COUNT})`],
+    ['p3', `Part III 单句/搭配 (${P3_COUNT})`],
+    ['p4', `Part IV ${P4_PASSAGE_COUNT}篇阅读 (${P4_COUNT})`],
+  ]
+    .map(([k, lbl]) => `<button class="pill ${state.drillPart === k ? 'active' : ''}" data-dpart="${k}">${lbl}</button>`)
+    .join('');
+
+  if (state.drillPart === 'p4') {
+    const passage = BANK.part4[state.readingIdx];
+    if (!passage) return '<section class="card">暂无阅读题目。</section>';
+    const pTabs = BANK.part4
+      .map((_, i) => `<button class="pill ${i === state.readingIdx ? 'active' : ''}" data-ridx="${i}">Passage ${i + 1}</button>`)
+      .join('');
+
+    const paraHtml = passage.paragraphs
+      .map(
+        (txt, i) => `
+          <p class="para ${state.readingEvidencePara === i ? 'hl' : ''}">${esc(txt)}</p>
+          ${state.readingShowZh && passage.paragraphsZh?.[i] ? `<p class="para-zh">${esc(passage.paragraphsZh[i])}</p>` : ''}
+        `
+      )
+      .join('');
+
+    const qHtml = passage.questions
+      .map((q, qi) => {
+        const chosen = state.readingAnswers[q.id];
+        const done = chosen !== undefined;
+        const ok = chosen === q.answer;
+        const saved = !!state.mistakes[q.id];
+        return `
+          <div class="subcard stack">
+            <div class="row-between">
+              <span class="badge">Q${qi + 1} · ${esc(q.type)} (2分)</span>
+              <button class="btn btn-sm" data-hl-para="${q.evidence_para}">定位证据段 [${q.evidence_para + 1}]</button>
+            </div>
+            <div style="font-weight:600;font-size:14.5px;">${esc(q.prompt)}</div>
+            ${done ? renderPromptZh(q.promptZh) : ''}
+            <div class="stack">
+              ${q.options
+                .map((o, oi) => {
+                  let cls = 'opt-btn';
+                  if (done) {
+                    if (o === q.answer) cls += ' correct';
+                    else if (o === chosen) cls += ' wrong';
+                  }
+                  return `<button class="${cls}" style="min-height:44px;font-size:13.5px;" data-rqid="${q.id}" data-ropt="${esc(o)}" ${done ? 'disabled' : ''}>
+                    <span class="opt-letter">${String.fromCharCode(65 + oi)}</span>
+                    <span>${esc(o)}</span>
+                  </button>`;
+                })
+                .join('')}
+            </div>
+            ${
+              done
+                ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+                     <strong>${ok ? '✓ 正确 (+2分)' : '✗ 错误'}</strong>：${esc(q.explain)}
+                     ${
+                       !ok && isCloudEnabled && !state.user
+                         ? `<div style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-save-rq="${q.id}">登录并收藏本题到错题本</button></div>`
+                         : !ok && saved
+                         ? `<div class="muted" style="margin-top:4px;">${isCloudEnabled ? '已自动同步至云端错题本' : '已自动收录至本地错题本'}</div>`
+                         : ''
+                     }
+                   </div>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <section class="card stack-lg">
+        <div class="row-between">
+          <div class="row-gap">${partBtns}</div>
+        </div>
+        <div class="row-between">
+          <div class="row-gap">${pTabs}</div>
+          <div class="row-gap">
+            <button class="btn btn-sm ${state.readingShowZh ? 'btn-soft' : ''}" data-action="toggle-reading-zh">${state.readingShowZh ? '隐藏原文翻译' : '显示原文翻译'}</button>
+            <button class="btn btn-sm" data-action="toggle-passage">${state.readingShowPassageMobile ? '收起原文' : '展开原文'}</button>
+            <button class="btn btn-sm" data-action="reset-passage">重做本篇</button>
+          </div>
+        </div>
+        <div class="reading-grid">
+          <article class="subcard sticky-passage ${state.readingShowPassageMobile ? '' : 'hide-passage'}" style="${state.readingShowPassageMobile ? '' : 'display:none;'}">
+            <h2 style="margin:0 0 10px;font-size:15px;">${esc(passage.title)}</h2>
+            ${paraHtml}
+          </article>
+          <div class="stack">${qHtml}</div>
+        </div>
+      </section>
+    `;
+  }
+
+  // Standard Part I / II / III drill
+  const filterOpts = FILTERS[state.drillPart]
+    .map(([v, l]) => `<option value="${v}" ${state.drillFilter === v ? 'selected' : ''}>${l}</option>`)
+    .join('');
+
+  const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
+  if (!q) return '<section class="card">当前筛选条件下暂无题目。</section>';
+
+  const done = state.drillSelected !== null;
+  const ok = state.drillSelected === q.answer;
+  const isSavedMistake = !!state.mistakes[q.id];
+
+  return `
+    <section class="card stack-lg">
+      <div class="row-between">
+        <div class="row-gap">${partBtns}</div>
+        <div class="row-gap">
+          <select class="select-box" id="drill-filter-sel">${filterOpts}</select>
+          <button class="btn btn-sm" data-action="drill-reshuffle">重排</button>
+        </div>
+      </div>
+
+      <div class="row-between muted">
+        <div class="row-gap">
+          <span class="badge badge-muted">${esc(q.meta)}</span>
+          <span class="mono">${(state.drillIdx % state.drillQueue.length) + 1} / ${state.drillQueue.length}</span>
+        </div>
+        <span class="mono">连对 ${state.drillStreak}</span>
+      </div>
+
+      <div class="subcard stack">
+        <div class="row-between">
+          <span class="muted">${esc(q.instruction)}</span>
+          ${q.clue ? `<button class="btn btn-sm" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
+        </div>
+        <div class="prompt-text">${esc(q.prompt)}</div>
+        ${done ? renderPromptZh(q.promptZh) : ''}
+        ${q.clue && state.drillShowHint ? `<div class="muted">语境提示：<strong>${esc(q.clue)}</strong></div>` : ''}
+      </div>
+
+      <div class="opt-grid">
+        ${q.options
+          .map((o, i) => {
+            let cls = 'opt-btn';
+            if (done) {
+              if (o === q.answer) cls += ' correct';
+              else if (o === state.drillSelected) cls += ' wrong';
+            }
+            return `<button class="${cls}" data-dopt="${esc(o)}" data-didx="${i}" ${done ? 'disabled' : ''}>
+              <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
+              <span>${esc(o)}</span>
+            </button>`;
+          })
+          .join('')}
+      </div>
+
+      ${
+        done
+          ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+               <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
+               ${
+                 !ok
+                   ? canPersistPersonalData()
+                     ? `<div class="muted" style="margin-top:6px;">${
+                         isSavedMistake
+                           ? isCloudEnabled
+                             ? '✓ 已自动收录至你的云端错题本'
+                             : '✓ 已自动收录至本地错题本'
+                           : '正在保存错题…'
+                       }</div>`
+                     : `<div style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-action="save-current-mistake">使用 Google 登录并收藏到错题本</button></div>`
+                   : ''
+               }
+             </div>`
+          : ''
+      }
+
+      <div class="row-between">
+        <button class="btn" data-action="drill-prev">← 上一题</button>
+        <button class="btn btn-primary" data-action="drill-next">下一题 →</button>
+      </div>
+    </section>
+  `;
+}
+
+function renderMock() {
+  const m = state.mock;
+  if (!m.questions.length) return '<section class="card">正在组卷…</section>';
+  const cur = m.questions[m.idx];
+  const chosen = m.answers[m.idx];
+  const ms = m.maxScores;
+  const off = m.secOffsets;
+
+  const resultHtml = m.submitted && m.result
+    ? `<div class="subcard stack" style="border-color:var(--primary);">
+         <div class="row-between">
+           <div>
+             <div class="muted">前 ${ms.total} 分客观单选模考得分</div>
+             <div style="font-size:28px;font-weight:800;" class="mono">${m.result.total} <span class="muted" style="font-size:15px;">/ ${ms.total}</span></div>
+           </div>
+           <div class="row-gap">
+             ${
+               m.savedToCloud
+                 ? `<span class="badge">${isCloudEnabled ? '✓ 成绩与错题已云端保存' : '✓ 成绩与错题已本地保存'}</span>`
+                 : `<button class="btn btn-primary" data-action="save-mock-cloud">Google 登录保存成绩与错题</button>`
+             }
+           </div>
+         </div>
+         <div class="kpi-strip">
+           <div class="kpi-box"><div class="kpi-lbl">Part I</div><div class="kpi-val">${m.result.s1}/${ms.s1}</div></div>
+           <div class="kpi-box"><div class="kpi-lbl">Part II</div><div class="kpi-val">${m.result.s2}/${ms.s2}</div></div>
+           <div class="kpi-box"><div class="kpi-lbl">Part III</div><div class="kpi-val">${m.result.s3}/${ms.s3}</div></div>
+           <div class="kpi-box"><div class="kpi-lbl">Part IV</div><div class="kpi-val">${m.result.s4}/${ms.s4}</div></div>
+         </div>
+       </div>`
+    : '';
+
+  const dotsHtml = m.questions
+    .map((q, i) => {
+      let cls = 'dot-btn';
+      if (m.submitted) {
+        cls += m.answers[i] === q.answer ? ' ok' : ' bad';
+      } else if (m.answers[i] !== undefined) {
+        cls += ' answered';
+      }
+      if (i === m.idx) cls += ' current';
+      return `<button class="${cls}" data-midx="${i}">${i + 1}${m.flags[i] ? '⚑' : ''}</button>`;
+    })
+    .join('');
+
+  const passageHtml = cur.passage
+    ? `<div class="subcard">
+         <div class="row-between" style="margin-bottom:8px;">
+           <h3 style="margin:0;font-size:14.5px;">${esc(cur.passage.title)}</h3>
+           ${
+             m.submitted
+               ? `<button class="btn btn-sm ${m.showPassageZh ? 'btn-soft' : ''}" data-action="toggle-mock-passage-zh">${m.showPassageZh ? '隐藏原文翻译' : '显示原文翻译'}</button>`
+               : ''
+           }
+         </div>
+         ${cur.passage.paragraphs
+           .map(
+             (p, pi) => `
+               <p class="para ${m.submitted && pi === cur.evidence_para ? 'hl' : ''}">${esc(p)}</p>
+               ${m.submitted && m.showPassageZh && cur.passage.paragraphsZh?.[pi] ? `<p class="para-zh">${esc(cur.passage.paragraphsZh[pi])}</p>` : ''}
+             `
+           )
+           .join('')}
+       </div>`
+    : '';
+
+  const optsHtml = cur.options
+    .map((o, oi) => {
+      let cls = 'opt-btn';
+      if (m.submitted) {
+        if (o === cur.answer) cls += ' correct';
+        else if (o === chosen) cls += ' wrong';
+      } else if (o === chosen) {
+        cls += ' selected';
+      }
+      return `<button class="${cls}" data-mopt="${esc(o)}" ${m.submitted ? 'disabled' : ''}>
+        <span class="opt-letter">${String.fromCharCode(65 + oi)}</span>
+        <span>${esc(o)}</span>
+      </button>`;
+    })
+    .join('');
+
+  const secButtons = [
+    ms.s1 ? `<button class="pill ${cur.sec === 1 ? 'active' : ''}" data-msec="${off[1]}">Part I (${off[1] + 1}-${off[2]})</button>` : '',
+    ms.s2 ? `<button class="pill ${cur.sec === 2 ? 'active' : ''}" data-msec="${off[2]}">Part II (${off[2] + 1}-${off[3]})</button>` : '',
+    ms.s3 ? `<button class="pill ${cur.sec === 3 ? 'active' : ''}" data-msec="${off[3]}">Part III (${off[3] + 1}-${off[4]})</button>` : '',
+    ms.s4 ? `<button class="pill ${cur.sec === 4 ? 'active' : ''}" data-msec="${off[4]}">Part IV (${off[4] + 1}-${m.questions.length})</button>` : '',
+  ].join('');
+
+  return `
+    <section class="card stack-lg">
+      <div class="row-between">
+        <div>
+          <h2 style="margin:0;font-size:16px;">全真 ${ms.total} 分客观单选限时模考（${m.questions.length} 题）</h2>
+          <div class="muted">Part I (${ms.s1}×1) + Part II (${ms.s2}×1) + Part III (${ms.s3}×1) + Part IV (${ms.s4 / 2}×2)</div>
+        </div>
+        <div class="row-gap">
+          <span class="timer-pill" id="mock-timer-val">${fmtClock(m.secsLeft)}</span>
+          <button class="btn btn-sm" data-action="mock-pause">${m.running ? '暂停' : '继续'}</button>
+          <button class="btn btn-sm" data-action="mock-new">换新卷</button>
+          <button class="btn btn-primary btn-sm" data-action="mock-submit" ${m.submitted ? 'disabled' : ''}>交卷打分</button>
+        </div>
+      </div>
+
+      ${resultHtml}
+
+      <div class="stack">
+        <div class="row-between">
+          <div class="row-gap">${secButtons}</div>
+          <span class="muted mono">已答 ${Object.keys(m.answers).length} / ${m.questions.length}</span>
+        </div>
+        <div class="nav-dots">${dotsHtml}</div>
+      </div>
+
+      ${passageHtml}
+
+      <div class="subcard stack">
+        <div class="row-between muted">
+          <span>第 ${m.idx + 1} / ${m.questions.length} 题 · ${esc(cur.meta)}</span>
+          <span class="mono"><strong>${cur.pts} 分</strong></span>
+        </div>
+        <div class="muted">${esc(cur.instruction)}</div>
+        <div class="prompt-text">${esc(cur.prompt)}</div>
+        ${m.submitted ? renderPromptZh(cur.promptZh) : ''}
+      </div>
+
+      <div class="opt-grid">${optsHtml}</div>
+
+      ${
+        m.submitted
+          ? `<div class="feedback ${chosen === cur.answer ? 'ok' : 'bad'}">
+               <strong>${chosen === cur.answer ? `✓ 正确 (+${cur.pts}分)` : `✗ 错误（你的选择：${esc(chosen || '未作答')}）`}</strong> · ${esc(cur.explain)}
+             </div>`
+          : ''
+      }
+
+      <div class="row-between">
+        <button class="btn" data-action="mock-prev">← 上一题</button>
+        <button class="btn" data-action="mock-flag">${m.flags[m.idx] ? '⚑ 已标记' : '⚑ 标记待查'}</button>
+        <button class="btn btn-primary" data-action="mock-next">下一题 →</button>
+      </div>
+    </section>
+  `;
+}
+
+function renderMistakes() {
+  if (isCloudEnabled && !state.user) {
+    return `
+      <section class="card stack-lg" style="text-align:center;padding:28px 18px;">
+        <h2 style="margin:0;font-size:17px;">登录同步你的专属错题急救本</h2>
+        <p class="muted" style="max-width:440px;margin:0 auto;">使用 Google 账号登录后，你在手机与电脑上做错的所有题目都会自动收录，重刷答对自动移出。</p>
+        <div>
+          <button class="btn btn-primary" data-action="signin">使用 Google 账号登录</button>
+        </div>
+      </section>
+    `;
+  }
+
+  const list = Object.values(state.mistakes);
+  if (state.mistakeDrill.active && state.mistakeDrill.queue.length) {
+    const md = state.mistakeDrill;
+    if (md.idx >= md.queue.length) {
+      state.mistakeDrill.active = false;
+      return renderMistakes();
+    }
+    const item = md.queue[md.idx];
+    const done = md.selected !== null;
+    const ok = md.selected === item.answer;
+    return `
+      <section class="card stack-lg">
+        <div class="row-between">
+          <span class="badge">错题重刷 ${md.idx + 1} / ${md.queue.length} · ${esc(item.meta)}</span>
+          <button class="btn btn-sm" data-action="md-exit">返回列表</button>
+        </div>
+        <div class="subcard">
+          <div class="prompt-text">${esc(item.prompt)}</div>
+          ${done ? renderPromptZh(lookupPromptZh(item.questionId)) : ''}
+        </div>
+        <div class="opt-grid">
+          ${item._options
+            .map((o, i) => {
+              let cls = 'opt-btn';
+              if (done) {
+                if (o === item.answer) cls += ' correct';
+                else if (o === md.selected) cls += ' wrong';
+              }
+              return `<button class="${cls}" data-mdopt="${esc(o)}" ${done ? 'disabled' : ''}>
+                <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
+                <span>${esc(o)}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        ${
+          done
+            ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+                 <strong>${ok ? '✓ 答对已毕业（已从错题本移除）！' : '✗ 仍需巩固（继续保留）'}</strong> ${esc(item.explain)}
+               </div>`
+            : ''
+        }
+        <div class="row-between">
+          <span></span>
+          <button class="btn btn-primary" data-action="md-next">下一道错题 →</button>
+        </div>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="card stack-lg">
+      <div class="row-between">
+        <div>
+          <h2 style="margin:0;font-size:16px;">${isCloudEnabled ? '云端错题急救本' : '本地错题急救本'}（共 ${list.length} 题）</h2>
+          <div class="muted">在「开始错题重刷」中答对 1 次即可自动移出</div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-action="md-start" ${list.length ? '' : 'disabled'}>开始错题重刷</button>
+      </div>
+      ${
+        !list.length
+          ? '<div class="subcard muted" style="text-align:center;padding:24px;">目前没有未消化的错题！去刷题或做 1 套 70 分模考检验一下吧。</div>'
+          : `<div class="stack">
+              ${list
+                .map(
+                  (m) => `
+                <div class="subcard stack">
+                  <div class="row-between">
+                    <span class="badge badge-muted">${esc(m.meta)} · 错 ${m.wrongCount} 次</span>
+                    <button class="btn btn-sm" data-del-mistake="${esc(m.questionId)}">移出</button>
+                  </div>
+                  <div style="font-weight:600;font-size:14.5px;">${esc(m.prompt)}</div>
+                  ${renderPromptZh(lookupPromptZh(m.questionId))}
+                  <div class="muted"><strong>正解：${esc(m.answer)}</strong> · ${esc(m.explain)}</div>
+                </div>`
+                )
+                .join('')}
+            </div>`
+      }
+    </section>
+  `;
+}
+
+function renderStats() {
+  if (isCloudEnabled && !state.user) {
+    return `
+      <section class="card stack-lg" style="text-align:center;padding:28px 18px;">
+        <h2 style="margin:0;font-size:17px;">登录后查看跨设备成绩预测与历史模考</h2>
+        <p class="muted" style="max-width:440px;margin:0 auto;">你的各题型正确率与每次 70 分限时模考成绩将自动同步保存在个人账号下。</p>
+        <div>
+          <button class="btn btn-primary" data-action="signin">使用 Google 账号登录</button>
+        </div>
+      </section>
+    `;
+  }
+
+  const p = state.progress;
+  const rows = [
+    { key: 'p1', name: 'Part I · 英英释义', w: 15, c: p.p1Correct, t: p.p1Total },
+    { key: 'p2', name: 'Part II · 非同义词', w: 10, c: p.p2Correct, t: p.p2Total },
+    { key: 'p3', name: 'Part III · 单句与搭配', w: 15, c: p.p3Correct, t: p.p3Total },
+    { key: 'p4', name: 'Part IV · 学术阅读', w: 30, c: p.p4Correct, t: p.p4Total },
+  ];
+
+  let est = 0;
+  let any = false;
+  rows.forEach((r) => {
+    if (r.t > 0) {
+      any = true;
+      est += (r.c / r.t) * r.w;
+    }
+  });
+
+  const attemptsHtml = state.examAttempts.length
+    ? state.examAttempts
+        .slice(0, 10)
+        .map((a) => {
+          const dt = a.createdAt?.seconds ? new Date(a.createdAt.seconds * 1000).toLocaleString('zh-CN') : '刚刚';
+          const totMax = a.maxTotal || 70;
+          const m1 = a.maxS1 || 15;
+          const m2 = a.maxS2 || 10;
+          const m3 = a.maxS3 || 15;
+          const m4 = a.maxS4 || 30;
+          return `<div class="subcard row-between">
+            <div>
+              <strong class="mono" style="font-size:16px;">${a.totalScore} / ${totMax}</strong>
+              <span class="muted" style="margin-left:8px;">I:${a.part1Score}/${m1} · II:${a.part2Score}/${m2} · III:${a.part3Score}/${m3} · IV:${a.part4Score}/${m4}</span>
+            </div>
+            <span class="muted">${esc(dt)}</span>
+          </div>`;
+        })
+        .join('')
+    : '<div class="subcard muted" style="text-align:center;">还没有保存过的模考记录。</div>';
+
+  return `
+    <section class="card stack-lg">
+      <div class="row-between">
+        <div>
+          <h2 style="margin:0;font-size:16px;">客观题 70 分折算预测</h2>
+          <div class="muted">按各部分权重折算，目标建议稳定达到 52 / 70 以上</div>
+        </div>
+        <button class="btn btn-sm" data-action="reset-progress">清零统计</button>
+      </div>
+
+      <div class="subcard row-between">
+        <div>
+          <div class="muted">按当前各题型正确率折算</div>
+          <div class="mono" style="font-size:26px;font-weight:800;">${any ? est.toFixed(1) : '--'} <span class="muted" style="font-size:14px;">/ 70</span></div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-mode="mock">去测 1 套限时模考</button>
+      </div>
+
+      <div class="stat-grid">
+        ${rows
+          .map((r) => {
+            const pct = r.t ? Math.round((r.c / r.t) * 100) : 0;
+            return `<div class="subcard stack">
+              <div class="row-between">
+                <strong>${r.name}</strong>
+                <span class="muted mono">占 ${r.w} 分</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+              <div class="row-between muted">
+                <span>已刷 ${r.t} 题 · 对 ${r.c} 题</span>
+                <strong class="mono" style="color:var(--text)">${r.t ? pct + '%' : '未作答'}</strong>
+              </div>
+            </div>`;
+          })
+          .join('')}
+      </div>
+
+      <div class="stack">
+        <h3 style="margin:4px 0 0;font-size:15px;">历史限时模考记录</h3>
+        ${attemptsHtml}
+      </div>
+    </section>
+  `;
+}
+
+function render() {
+  const root = document.getElementById('app');
+  if (!root) return;
+  let body = '';
+  if (state.mode === 'drill') body = renderDrill();
+  else if (state.mode === 'mock') body = renderMock();
+  else if (state.mode === 'mistakes') body = renderMistakes();
+  else if (state.mode === 'stats') body = renderStats();
+
+  root.innerHTML = `<div class="wrap">${renderHeader()}${body}</div>`;
+  bindEvents();
+}
+
+function bindEvents() {
+  document.querySelectorAll('[data-mode]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mode = el.dataset.mode;
+      if (state.mode === 'mock' && !state.mock.questions.length) initMockExam();
+      else render();
+    });
+  });
+
+  document.querySelectorAll('[data-action="signin"]').forEach((el) => {
+    el.addEventListener('click', () => ensureSignedInForSave());
+  });
+
+  document.querySelectorAll('[data-action="signout"]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      await signOutUser();
+    });
+  });
+
+  document.querySelectorAll('[data-action="toggle-theme"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', state.theme);
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-action="dismiss-sync"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.syncNotice = null;
+      render();
+    });
+  });
+
+  // Drill controls
+  document.querySelectorAll('[data-dpart]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.drillPart = el.dataset.dpart;
+      state.drillFilter = 'all';
+      if (state.drillPart !== 'p4') rebuildDrillQueue();
+      render();
+    });
+  });
+
+  const sel = document.getElementById('drill-filter-sel');
+  if (sel) {
+    sel.addEventListener('change', () => {
+      state.drillFilter = sel.value;
+      rebuildDrillQueue();
+      render();
+    });
+  }
+
+  document.querySelector('[data-action="drill-reshuffle"]')?.addEventListener('click', () => {
+    rebuildDrillQueue();
+    render();
+  });
+  document.querySelector('[data-action="toggle-hint"]')?.addEventListener('click', () => {
+    state.drillShowHint = !state.drillShowHint;
+    render();
+  });
+  document.querySelector('[data-action="drill-next"]')?.addEventListener('click', () => {
+    state.drillIdx = (state.drillIdx + 1) % state.drillQueue.length;
+    state.drillSelected = null;
+    state.drillShowHint = false;
+    render();
+  });
+  document.querySelector('[data-action="drill-prev"]')?.addEventListener('click', () => {
+    state.drillIdx = (state.drillIdx - 1 + state.drillQueue.length) % state.drillQueue.length;
+    state.drillSelected = null;
+    state.drillShowHint = false;
+    render();
+  });
+  document.querySelectorAll('[data-dopt]').forEach((el) => {
+    el.addEventListener('click', () => answerDrill(el.dataset.dopt));
+  });
+  document.querySelector('[data-action="save-current-mistake"]')?.addEventListener('click', async () => {
+    const q = state.drillQueue[state.drillIdx % state.drillQueue.length];
+    const ok = await saveMistakeDoc(q, true);
+    if (ok) {
+      state.syncNotice = isCloudEnabled ? '已将该题收藏至你的云端错题本！' : '已将该题收藏至本地错题本！';
+      render();
+    }
+  });
+
+  // Reading controls
+  document.querySelectorAll('[data-ridx]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.readingIdx = Number(el.dataset.ridx);
+      state.readingEvidencePara = -1;
+      state.readingShowZh = false;
+      render();
+    });
+  });
+  document.querySelector('[data-action="toggle-reading-zh"]')?.addEventListener('click', () => {
+    state.readingShowZh = !state.readingShowZh;
+    if (state.readingShowZh) state.readingShowPassageMobile = true;
+    render();
+  });
+  document.querySelector('[data-action="toggle-passage"]')?.addEventListener('click', () => {
+    state.readingShowPassageMobile = !state.readingShowPassageMobile;
+    render();
+  });
+  document.querySelector('[data-action="reset-passage"]')?.addEventListener('click', () => {
+    BANK.part4[state.readingIdx].questions.forEach((q) => delete state.readingAnswers[q.id]);
+    state.readingEvidencePara = -1;
+    state.readingShowZh = false;
+    render();
+  });
+  document.querySelectorAll('[data-hl-para]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.readingShowPassageMobile = true;
+      state.readingEvidencePara = Number(el.dataset.hlPara);
+      render();
+    });
+  });
+  document.querySelectorAll('[data-rqid]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const qid = el.dataset.rqid;
+      const val = el.dataset.ropt;
+      const passage = BANK.part4[state.readingIdx];
+      const qObj = passage.questions.find((x) => x.id === qid);
+      if (!qObj) return;
+      state.readingAnswers[qid] = val;
+      const ok = val === qObj.answer;
+      render();
+      if (canPersistPersonalData()) {
+        await persistProgressDelta({ p4Total: 1, p4Correct: ok ? 1 : 0 });
+        if (!ok) {
+          await saveMistakeDoc(
+            {
+              id: qid,
+              part: 'p4',
+              meta: `${passage.title} · ${qObj.type}`,
+              prompt: qObj.prompt,
+              answer: qObj.answer,
+              explain: qObj.explain,
+            },
+            false
+          );
+        }
+      }
+    });
+  });
+  document.querySelectorAll('[data-save-rq]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const qid = el.dataset.saveRq;
+      const passage = BANK.part4[state.readingIdx];
+      const qObj = passage.questions.find((x) => x.id === qid);
+      if (!qObj) return;
+      const ok = await saveMistakeDoc(
+        {
+          id: qid,
+          part: 'p4',
+          meta: `${passage.title} · ${qObj.type}`,
+          prompt: qObj.prompt,
+          answer: qObj.answer,
+          explain: qObj.explain,
+        },
+        true
+      );
+      if (ok) {
+        state.syncNotice = isCloudEnabled ? '已将该阅读错题收藏至你的云端错题本！' : '已将该阅读错题收藏至本地错题本！';
+        render();
+      }
+    });
+  });
+
+  // Mock controls
+  document.querySelectorAll('[data-midx]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mock.idx = Number(el.dataset.midx);
+      render();
+    });
+  });
+  document.querySelectorAll('[data-msec]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mock.idx = Number(el.dataset.msec);
+      render();
+    });
+  });
+  document.querySelectorAll('[data-mopt]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mock.answers[state.mock.idx] = el.dataset.mopt;
+      render();
+    });
+  });
+  document.querySelector('[data-action="mock-prev"]')?.addEventListener('click', () => {
+    state.mock.idx = Math.max(0, state.mock.idx - 1);
+    render();
+  });
+  document.querySelector('[data-action="mock-next"]')?.addEventListener('click', () => {
+    state.mock.idx = Math.min(state.mock.questions.length - 1, state.mock.idx + 1);
+    render();
+  });
+  document.querySelector('[data-action="mock-flag"]')?.addEventListener('click', () => {
+    state.mock.flags[state.mock.idx] = !state.mock.flags[state.mock.idx];
+    render();
+  });
+  document.querySelector('[data-action="mock-pause"]')?.addEventListener('click', () => {
+    state.mock.running = !state.mock.running;
+    render();
+  });
+  document.querySelector('[data-action="mock-new"]')?.addEventListener('click', initMockExam);
+  document.querySelector('[data-action="mock-submit"]')?.addEventListener('click', submitMock);
+  document.querySelector('[data-action="toggle-mock-passage-zh"]')?.addEventListener('click', () => {
+    state.mock.showPassageZh = !state.mock.showPassageZh;
+    render();
+  });
+  document.querySelector('[data-action="save-mock-cloud"]')?.addEventListener('click', () => {
+    if (state.mock.result) saveExamAttemptDoc(state.mock.result, state.mock.result.wrongList);
+  });
+
+  // Mistake notebook controls
+  document.querySelectorAll('[data-del-mistake]').forEach((el) => {
+    el.addEventListener('click', () => removeMistakeDoc(el.dataset.delMistake));
+  });
+  document.querySelector('[data-action="md-start"]')?.addEventListener('click', () => {
+    const queue = shuffle(Object.values(state.mistakes)).map((m) => ({
+      ...m,
+      _options: lookupOptionsForMistake(m),
+    }));
+    state.mistakeDrill = { active: true, queue, idx: 0, selected: null };
+    render();
+  });
+  document.querySelector('[data-action="md-exit"]')?.addEventListener('click', () => {
+    state.mistakeDrill.active = false;
+    render();
+  });
+  document.querySelectorAll('[data-mdopt]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const md = state.mistakeDrill;
+      if (md.selected !== null) return;
+      const item = md.queue[md.idx];
+      md.selected = el.dataset.mdopt;
+      const ok = md.selected === item.answer;
+      render();
+      if (ok) await removeMistakeDoc(item.questionId);
+    });
+  });
+  document.querySelector('[data-action="md-next"]')?.addEventListener('click', () => {
+    state.mistakeDrill.idx += 1;
+    state.mistakeDrill.selected = null;
+    render();
+  });
+
+  // Stats reset
+  document.querySelector('[data-action="reset-progress"]')?.addEventListener('click', resetCloudProgress);
+}
+
+// Keyboard shortcuts for desktop users
+document.addEventListener('keydown', (e) => {
+  if (state.mode !== 'drill' || state.drillPart === 'p4') return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  const k = e.key.toLowerCase();
+  const idxMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
+  if (k in idxMap && state.drillSelected === null) {
+    document.querySelector(`[data-didx="${idxMap[k]}"]`)?.click();
+  } else if ((k === 'enter' || k === 'arrowright') && state.drillSelected !== null) {
+    document.querySelector('[data-action="drill-next"]')?.click();
+  }
+});
+
+// Init
+rebuildDrillQueue();
+render();

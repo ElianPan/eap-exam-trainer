@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "MistakeRecord": {
+      "title": "Mistake Record",
+      "description": "A user's wrong answer saved for focused exam review",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID who owns this mistake record",
+          "maxLength": 128
+        },
+        "questionId": {
+          "type": "string",
+          "description": "Unique identifier of the objective exam question",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "part": {
+          "type": "string",
+          "description": "Exam section identifier (p1, p2, p3, or p4)",
+          "pattern": "^p[1-4]$"
+        },
+        "meta": {
+          "type": "string",
+          "description": "Human-readable source label for the question",
+          "maxLength": 160
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Question prompt text",
+          "maxLength": 800
+        },
+        "answer": {
+          "type": "string",
+          "description": "Correct answer text",
+          "maxLength": 240
+        },
+        "explain": {
+          "type": "string",
+          "description": "Concise explanation for the correct answer",
+          "maxLength": 800
+        },
+        "wrongCount": {
+          "type": "integer",
+          "description": "Number of times missed before mastery"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp when the mistake was last recorded"
+        }
+      },
+      "required": [
+        "ownerId",
+        "questionId",
+        "part",
+        "meta",
+        "prompt",
+        "answer",
+        "explain",
+        "wrongCount",
+        "updatedAt"
+      ]
+    },
+    "ExamAttempt": {
+      "title": "Mock Exam Attempt",
+      "description": "A completed 70-point objective mock exam score record",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID who completed the mock exam",
+          "maxLength": 128
+        },
+        "totalScore": {
+          "type": "integer",
+          "description": "Total objective score out of 70"
+        },
+        "part1Score": {
+          "type": "integer",
+          "description": "Part I score out of 15"
+        },
+        "part2Score": {
+          "type": "integer",
+          "description": "Part II score out of 10"
+        },
+        "part3Score": {
+          "type": "integer",
+          "description": "Part III score out of 15"
+        },
+        "part4Score": {
+          "type": "integer",
+          "description": "Part IV reading score out of 30"
+        },
+        "answeredCount": {
+          "type": "integer",
+          "description": "Number of answered questions out of 55"
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Elapsed exam duration in seconds"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp when the mock exam was submitted"
+        }
+      },
+      "required": [
+        "ownerId",
+        "totalScore",
+        "part1Score",
+        "part2Score",
+        "part3Score",
+        "part4Score",
+        "answeredCount",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "StudyProgress": {
+      "title": "Study Progress",
+      "description": "Per-user cumulative accuracy statistics across Parts I-IV",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID matching the document ID",
+          "maxLength": 128
+        },
+        "p1Correct": { "type": "integer" },
+        "p1Total": { "type": "integer" },
+        "p2Correct": { "type": "integer" },
+        "p2Total": { "type": "integer" },
+        "p3Correct": { "type": "integer" },
+        "p3Total": { "type": "integer" },
+        "p4Correct": { "type": "integer" },
+        "p4Total": { "type": "integer" },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of the latest update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "p1Correct",
+        "p1Total",
+        "p2Correct",
+        "p2Total",
+        "p3Correct",
+        "p3Total",
+        "p4Correct",
+        "p4Total",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/mistakes/{mistakeId}": {
+      "schema": "MistakeRecord",
+      "description": "Owner-scoped wrong-answer notebook items synced across devices"
+    },
+    "/examAttempts/{attemptId}": {
+      "schema": "ExamAttempt",
+      "description": "Owner-scoped 70-point timed mock exam history"
+    },
+    "/studyProgress/{userId}": {
+      "schema": "StudyProgress",
+      "description": "Owner-scoped cumulative per-part drill accuracy totals"
+    }
+  }
+}

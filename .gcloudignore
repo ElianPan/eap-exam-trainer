@@ -1,0 +1,16 @@
+.git/
+.gitignore
+.env
+.env.*
+node_modules/.cache/
+coverage/
+/src/
+/firestore.rules
+/firebase-blueprint.json
+/firebase-applet-config.example.json
+/.firebaserc.example
+/README.md
+/LICENSE
+*.map
+*.d.ts
+*.tsbuildinfo

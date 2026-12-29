@@ -1,0 +1,664 @@
+{
+  "part1": [
+    {
+      "id": "p1_1",
+      "unit": 1,
+      "group": "Research Methods",
+      "def": "based on, concerned with, or verifiable by observation and experiment rather than pure theory",
+      "answer": "empirical",
+      "zh": "基于实验/观察的，经验主义的",
+      "promptZh": "基于、涉及或可通过观察与实验加以验证的，而非纯粹依靠理论推演的"
+    },
+    {
+      "id": "p1_2",
+      "unit": 1,
+      "group": "Research Methods",
+      "def": "to adjust or standardize a measuring instrument by comparing its readings against a known reference",
+      "answer": "calibrate",
+      "zh": "校准，标定",
+      "promptZh": "通过将读数与已知参考标准进行对比来调整或标定测量仪器"
+    },
+    {
+      "id": "p1_3",
+      "unit": 1,
+      "group": "Research Methods",
+      "def": "to confirm or give support to a statement, hypothesis, or experimental finding",
+      "answer": "corroborate",
+      "zh": "证实，佐证",
+      "promptZh": "证实或为某一陈述、假设或实验发现提供支持"
+    },
+    {
+      "id": "p1_4",
+      "unit": 1,
+      "group": "Research Methods",
+      "def": "deviating markedly from what is standard, normal, or predicted by a model",
+      "answer": "anomalous",
+      "zh": "反常的，异常的",
+      "promptZh": "显著偏离标准、常态或模型预测结果的"
+    },
+    {
+      "id": "p1_5",
+      "unit": 1,
+      "group": "Research Methods",
+      "def": "an unexpected difference or lack of agreement between two sets of measurements or facts",
+      "answer": "discrepancy",
+      "zh": "差异，不一致",
+      "promptZh": "两组测量数据或事实之间意料之外的差异或不一致"
+    },
+    {
+      "id": "p1_6",
+      "unit": 2,
+      "group": "Engineering & Systems",
+      "def": "capable of expanding smoothly to handle a growing workload without losing performance",
+      "answer": "scalable",
+      "zh": "可扩展的",
+      "promptZh": "能够在不损失性能的前提下平滑扩展以应对不断增长的工作负载的"
+    },
+    {
+      "id": "p1_7",
+      "unit": 2,
+      "group": "Engineering & Systems",
+      "def": "the time delay between issuing an instruction or signal and observing its resulting effect",
+      "answer": "latency",
+      "zh": "延迟，潜伏期",
+      "promptZh": "发出指令或信号与观察到相应结果之间的时间延迟"
+    },
+    {
+      "id": "p1_8",
+      "unit": 2,
+      "group": "Engineering & Systems",
+      "def": "practical and capable of being achieved with available technology and resources",
+      "answer": "feasible",
+      "zh": "可行的",
+      "promptZh": "切合实际且能够依靠现有技术与资源实现的"
+    },
+    {
+      "id": "p1_9",
+      "unit": 2,
+      "group": "Engineering & Systems",
+      "def": "a standard reference point against which system performance or quality is evaluated",
+      "answer": "benchmark",
+      "zh": "基准，参照标准",
+      "promptZh": "用于评估系统性能或质量的标准参照点"
+    },
+    {
+      "id": "p1_10",
+      "unit": 2,
+      "group": "Engineering & Systems",
+      "def": "able to withstand disruptions and recover quickly to normal operating conditions",
+      "answer": "resilient",
+      "zh": "有韧性的，可快速恢复的",
+      "promptZh": "能够承受干扰并迅速恢复至正常运行状态的"
+    },
+    {
+      "id": "p1_11",
+      "unit": 3,
+      "group": "Environment & Materials",
+      "def": "to make an adverse impact, risk, or severity less intense or damaging",
+      "answer": "mitigate",
+      "zh": "减轻，缓解",
+      "promptZh": "使不利影响、风险或严重程度变得更为缓和、减轻其破坏性"
+    },
+    {
+      "id": "p1_12",
+      "unit": 3,
+      "group": "Environment & Materials",
+      "def": "spreading widely throughout an environment, population, or system",
+      "answer": "pervasive",
+      "zh": "普遍存在的，无处不在的",
+      "promptZh": "广泛分布并渗透于某一环境、群体或系统之中的"
+    },
+    {
+      "id": "p1_13",
+      "unit": 3,
+      "group": "Environment & Materials",
+      "def": "strict, precise, and exacting, especially regarding safety regulations or quality criteria",
+      "answer": "stringent",
+      "zh": "严格的，严苛的",
+      "promptZh": "严格、精确且要求极高的，尤指安全规范或质量标准方面"
+    },
+    {
+      "id": "p1_14",
+      "unit": 3,
+      "group": "Environment & Materials",
+      "def": "to combine distinct substances or ideas into a single coherent compound or whole",
+      "answer": "synthesize",
+      "zh": "合成；综合",
+      "promptZh": "将不同的物质或观点结合为一个连贯的化合物或整体"
+    },
+    {
+      "id": "p1_15",
+      "unit": 3,
+      "group": "Environment & Materials",
+      "def": "a substance or factor that accelerates a chemical reaction or major transformation without being consumed",
+      "answer": "catalyst",
+      "zh": "催化剂；促成因素",
+      "promptZh": "在自身不被消耗的情况下加速化学反应或重大变革的物质或因素"
+    }
+  ],
+  "part2": [
+    {
+      "id": "p2_odd_1",
+      "source": "Odd-One-Out · Verbs",
+      "unit": 1,
+      "options": ["reduce", "diminish", "curtail", "amplify"],
+      "answer": "amplify",
+      "syns": ["reduce", "diminish", "curtail"],
+      "explain": "reduce / diminish / curtail 均表示「减少、削减」；amplify 表示「放大、增强」，词义相反。"
+    },
+    {
+      "id": "p2_odd_2",
+      "source": "Odd-One-Out · Verbs",
+      "unit": 1,
+      "options": ["verify", "validate", "substantiate", "refute"],
+      "answer": "refute",
+      "syns": ["verify", "validate", "substantiate"],
+      "explain": "verify / validate / substantiate 均表示「核实、证实」；refute 表示「反驳、驳倒」。"
+    },
+    {
+      "id": "p2_odd_3",
+      "source": "Odd-One-Out · Adjectives",
+      "unit": 2,
+      "options": ["abundant", "plentiful", "ample", "scarce"],
+      "answer": "scarce",
+      "syns": ["abundant", "plentiful", "ample"],
+      "explain": "abundant / plentiful / ample 均表示「充足的、丰富的」；scarce 表示「稀缺的、不足的」。"
+    },
+    {
+      "id": "p2_odd_4",
+      "source": "Odd-One-Out · Adjectives",
+      "unit": 2,
+      "options": ["rigorous", "meticulous", "thorough", "superficial"],
+      "answer": "superficial",
+      "syns": ["rigorous", "meticulous", "thorough"],
+      "explain": "rigorous / meticulous / thorough 均表示「严谨的、详尽细致的」；superficial 表示「肤浅的、表面的」。"
+    },
+    {
+      "id": "p2_odd_5",
+      "source": "Odd-One-Out · Verbs",
+      "unit": 3,
+      "options": ["fluctuate", "oscillate", "vary", "stabilize"],
+      "answer": "stabilize",
+      "syns": ["fluctuate", "oscillate", "vary"],
+      "explain": "fluctuate / oscillate / vary 均表示「波动、变化」；stabilize 表示「使稳定」。"
+    },
+    {
+      "id": "p2_grp_1",
+      "source": "Synonym Group · Transitions",
+      "unit": 1,
+      "options": ["consequently", "therefore", "hence", "nonetheless"],
+      "answer": "nonetheless",
+      "syns": ["consequently", "therefore", "hence"],
+      "explain": "consequently / therefore / hence 均表因果关系「因此」；nonetheless 表让步转折「尽管如此」。"
+    },
+    {
+      "id": "p2_grp_2",
+      "source": "Synonym Group · Processes",
+      "unit": 2,
+      "options": ["deteriorate", "degrade", "decline", "flourish"],
+      "answer": "flourish",
+      "syns": ["deteriorate", "degrade", "decline"],
+      "explain": "deteriorate / degrade / decline 均表示「恶化、退化、衰退」；flourish 表示「繁荣、蓬勃发展」。"
+    },
+    {
+      "id": "p2_grp_3",
+      "source": "Synonym Group · Evidence",
+      "unit": 2,
+      "options": ["preliminary", "initial", "tentative", "conclusive"],
+      "answer": "conclusive",
+      "syns": ["preliminary", "initial", "tentative"],
+      "explain": "preliminary / initial / tentative 均表示「初步的、暂定的」；conclusive 表示「决定性的、确凿的」。"
+    },
+    {
+      "id": "p2_grp_4",
+      "source": "Synonym Group · Clarity",
+      "unit": 3,
+      "options": ["explicit", "unambiguous", "lucid", "obscure"],
+      "answer": "obscure",
+      "syns": ["explicit", "unambiguous", "lucid"],
+      "explain": "explicit / unambiguous / lucid 均表示「清晰明确的」；obscure 表示「晦涩难懂的、模糊的」。"
+    },
+    {
+      "id": "p2_grp_5",
+      "source": "Synonym Group · Actions",
+      "unit": 3,
+      "options": ["hinder", "impede", "obstruct", "facilitate"],
+      "answer": "facilitate",
+      "syns": ["hinder", "impede", "obstruct"],
+      "explain": "hinder / impede / obstruct 均表示「阻碍、妨碍」；facilitate 表示「促进、使便利」。"
+    }
+  ],
+  "part3": [
+    {
+      "id": "p3_1",
+      "source": "U1 · Research Methods",
+      "sentence": "Before running the main trials, technicians must ________ the thermal sensors against a certified ice-bath reference.",
+      "clue": "将传感器与已知标准对齐 -> 校准",
+      "options": ["calibrate", "fabricate", "speculate", "evaporate"],
+      "answer": "calibrate",
+      "explain": "calibrate ... against a reference 是实验仪器常用搭配，意为「以标准参照校准……」。",
+      "promptZh": "在开展主实验之前，技术人员必须以经认证的冰浴参照为基准，对温度传感器进行校准。"
+    },
+    {
+      "id": "p3_2",
+      "source": "U1 · Research Methods",
+      "sentence": "Independent measurements from two observatories ________ the team's hypothesis regarding the orbital shift.",
+      "clue": "两个独立观测站的结果共同支持假设 -> 佐证",
+      "options": ["corroborated", "contradicted", "neglected", "imitated"],
+      "answer": "corroborated",
+      "explain": "corroborate a hypothesis 意为「证实/佐证某一假设」，符合独立观测提供支持的语境。",
+      "promptZh": "来自两座观测站的独立测量结果佐证了研究团队关于轨道偏移的假设。"
+    },
+    {
+      "id": "p3_3",
+      "source": "U1 · Research Methods",
+      "sentence": "The noticeable ________ between simulated output and field readings prompted engineers to inspect the intake valve.",
+      "clue": "模拟结果与实测数据之间的不一致 -> discrepancy",
+      "options": ["discrepancy", "consensus", "redundancy", "symmetry"],
+      "answer": "discrepancy",
+      "explain": "discrepancy between A and B 是学术写作高频搭配，意为「A 与 B 之间的显著差异/不一致」。",
+      "promptZh": "模拟输出与现场实测读数之间的明显差异促使工程师检查进气阀。"
+    },
+    {
+      "id": "p3_4",
+      "source": "U2 · Engineering",
+      "sentence": "To support millions of concurrent sensor streams, the telemetry pipeline must be horizontally ________.",
+      "clue": "支撑海量并发数据流 -> 可扩展的",
+      "options": ["scalable", "fragile", "arbitrary", "redundant"],
+      "answer": "scalable",
+      "explain": "horizontally scalable 意为「可水平扩展的」，用于描述能随并发增长而扩展的系统架构。",
+      "promptZh": "为了支持数百万路并发传感器数据流，遥测管线必须具备水平可扩展性。"
+    },
+    {
+      "id": "p3_5",
+      "source": "U2 · Engineering",
+      "sentence": "Even under extreme network congestion, the control loop maintained ultra-low ________ below ten milliseconds.",
+      "clue": "低于 10 毫秒的响应指标 -> latency",
+      "options": ["latency", "density", "viscosity", "salinity"],
+      "answer": "latency",
+      "explain": "ultra-low latency 指「超低延迟」，与 ten milliseconds 完美呼应。",
+      "promptZh": "即便在极端网络拥塞条件下，该控制回路仍保持了低于 10 毫秒的超低延迟。"
+    },
+    {
+      "id": "p3_6",
+      "source": "U2 · Engineering",
+      "sentence": "Although the prototype works reliably in a cleanroom, mass manufacturing is not yet economically ________.",
+      "clue": "大规模量产在经济上尚未可行 -> feasible",
+      "options": ["feasible", "hostile", "volatile", "sterile"],
+      "answer": "feasible",
+      "explain": "economically feasible 是固定学术搭配，意为「在经济上可行的」。",
+      "promptZh": "尽管该原型在洁净室中运行可靠，但大规模量产在经济上尚未可行。"
+    },
+    {
+      "id": "p3_7",
+      "source": "U3 · Environment",
+      "sentence": "Coastal wetlands act as natural buffers that ________ storm surge damage during severe cyclones.",
+      "clue": "天然缓冲带能够减轻风暴潮破坏 -> mitigate",
+      "options": ["mitigate", "aggravate", "trigger", "provoke"],
+      "answer": "mitigate",
+      "explain": "mitigate damage/risk 意为「减轻损害/风险」；aggravate 则意为「加剧」，语义相反。",
+      "promptZh": "滨海湿地充当天然缓冲带，能够在强气旋期间减轻风暴潮造成的破坏。"
+    },
+    {
+      "id": "p3_8",
+      "source": "U3 · Environment",
+      "sentence": "Pharmaceutical facilities must comply with ________ contamination standards before releasing any batch.",
+      "clue": "药品放行前必须遵守的污染标准 -> 严格的",
+      "options": ["stringent", "lenient", "casual", "vague"],
+      "answer": "stringent",
+      "explain": "comply with stringent standards 意为「遵守严格的标准」；lenient 意为「宽松的」。",
+      "promptZh": "制药设施在放行任何批次产品前，都必须遵守严格的污染控制标准。"
+    },
+    {
+      "id": "p3_9",
+      "source": "U3 · Environment",
+      "sentence": "Researchers used a low-temperature method to ________ a porous ceramic membrane capable of trapping nanoparticles.",
+      "clue": "制备出多孔陶瓷膜 -> synthesize",
+      "options": ["synthesize", "dissolve", "erode", "discard"],
+      "answer": "synthesize",
+      "explain": "synthesize a membrane/material 在材料科学中表示「合成/制备某种材料」。",
+      "promptZh": "研究人员采用低温方法合成了一种能够截留纳米颗粒的多孔陶瓷膜。"
+    },
+    {
+      "id": "p3_10",
+      "source": "Formal · Academic Style",
+      "sentence": "The follow-up audit ________ several subtle accounting errors that had gone unnoticed for two quarters.",
+      "clue": "正式学术动词替代 found out -> uncovered",
+      "options": ["uncovered", "bumped into", "came across with", "dug up on"],
+      "answer": "uncovered",
+      "explain": "学术写作中应优先使用单一正式动词 uncover（揭示、发现），避免口语短语或错误介词搭配。",
+      "promptZh": "后续审计发现了数起连续两个季度未被察觉的细微账目错误。"
+    },
+    {
+      "id": "p3_11",
+      "source": "Formal · Academic Style",
+      "sentence": "The sample size was relatively small; ________, the conclusions should be interpreted with caution.",
+      "clue": "前因后果的正式副词衔接 -> consequently",
+      "options": ["consequently", "meanwhile", "nevertheless", "conversely"],
+      "answer": "consequently",
+      "explain": "样本量较小导致结论需谨慎解读，前后为因果关系，选用正式衔接副词 consequently（因此）。",
+      "promptZh": "样本量相对较小；因此，这些结论应当谨慎解读。"
+    },
+    {
+      "id": "p3_12",
+      "source": "Formal · Academic Style",
+      "sentence": "These preliminary findings ________ that prolonged exposure to blue light may disrupt circadian rhythms.",
+      "clue": "学术写作的谨慎措辞（hedging）-> suggest",
+      "options": ["suggest", "prove beyond doubt", "guarantee", "insist absolutely"],
+      "answer": "suggest",
+      "explain": "面对 preliminary findings（初步发现），学术英语强调客观谨慎（hedging），应使用 suggest 而非绝对化表达。",
+      "promptZh": "这些初步发现表明，长期暴露于蓝光下可能会扰乱昼夜节律。"
+    },
+    {
+      "id": "p3_13",
+      "source": "Colloc · Academic Collocation",
+      "sentence": "Over the next decade, the research consortium plans to ________ a longitudinal study across twelve hospitals.",
+      "clue": "开展一项纵向研究 -> conduct",
+      "options": ["conduct", "make", "create", "build"],
+      "answer": "conduct",
+      "explain": "conduct a study/experiment/survey 是最标准的学术动宾搭配，不宜用 make a study。",
+      "promptZh": "在未来十年内，该研究联盟计划在十二家医院开展一项纵向研究。"
+    },
+    {
+      "id": "p3_14",
+      "source": "Colloc · Academic Collocation",
+      "sentence": "Higher catalyst loading did not ________ a statistically significant improvement in conversion efficiency.",
+      "clue": "产生/带来显著提升 -> yield",
+      "options": ["yield", "earn", "win", "gain up"],
+      "answer": "yield",
+      "explain": "yield an improvement / yield results 是科技论文常用搭配，表示「产生、带来（效果或结果）」。",
+      "promptZh": "提高催化剂负载量并未在转化效率上带来具有统计学意义的提升。"
+    },
+    {
+      "id": "p3_15",
+      "source": "Colloc · Academic Collocation",
+      "sentence": "The revised algorithm ________ a decisive role in lowering power consumption during standby mode.",
+      "clue": "发挥决定性作用 -> plays",
+      "options": ["plays", "does", "takes", "makes"],
+      "answer": "plays",
+      "explain": "play a decisive/vital/key role in doing sth. 是固定搭配，意为「在……中发挥决定性作用」。",
+      "promptZh": "改进后的算法在降低待机模式下的功耗方面发挥了决定性作用。"
+    }
+  ],
+  "part4": [
+    {
+      "id": "r1",
+      "title": "Passage 1: Solid-State Electrolytes for Next-Generation Energy Storage",
+      "paragraphs": [
+        "[1] Conventional lithium-ion batteries rely on flammable liquid organic electrolytes to shuttle ions between electrodes. While these liquid cells power everything from smartphones to electric vehicles, thermal runaway remains a persistent safety hazard whenever internal short circuits occur.",
+        "[2] Solid-state batteries replace the liquid medium with a dense ceramic, sulfide, or polymer electrolyte. Because solid electrolytes are non-flammable and mechanically rigid, they can pair directly with metallic lithium anodes, potentially raising gravimetric energy density by more than 40 percent compared with graphite-based designs.",
+        "[3] Despite these promising laboratory metrics, commercial scaling faces a stubborn interfacial bottleneck. As lithium metal expands and contracts during repeated charge cycles, microscopic voids form along the solid-solid boundary, increasing internal resistance and allowing needle-like dendrites to propagate through grain boundaries.",
+        "[4] Recent engineering efforts address this issue through ultra-thin buffer coatings and moderate stack pressure applied externally to the cell casing. Analysts caution, however, that eliminating expensive vacuum deposition steps will be essential before solid-state packs achieve cost parity with mature lithium iron phosphate cells."
+      ],
+      "paragraphsZh": [
+        "[1] 传统锂离子电池依赖易燃的液态有机电解液在电极之间传输离子。尽管这类液态电池为从智能手机到电动汽车的各类设备提供动力，但一旦发生内部短路，热失控始终是一个难以根除的安全隐患。",
+        "[2] 固态电池采用致密的陶瓷、硫化物或聚合物电解质替代液态介质。由于固态电解质不易燃且具有机械刚性，它们可以直接与金属锂负极匹配，与基于石墨的方案相比，有望将质量能量密度提升 40% 以上。",
+        "[3] 尽管实验室指标前景诱人，商业化量产仍面临棘手的界面瓶颈。在反复充放电循环中，金属锂不断膨胀与收缩，导致固-固界面处形成微观空隙，既增加了内阻，又使针状锂枝晶得以沿着晶界生长穿透。",
+        "[4] 近期工程研究尝试通过超薄缓冲涂层以及在电芯外壳施加适度堆叠压力来缓解这一问题。然而，分析人士提醒称，在固态电池包能够与成熟的磷酸铁锂电池实现成本持平之前，去除昂贵的真空沉积工艺步骤至关重要。"
+      ],
+      "questions": [
+        {
+          "id": "r1_q1",
+          "type": "Detail",
+          "evidence_para": 0,
+          "prompt": "What primary safety concern is associated with conventional liquid lithium-ion batteries?",
+          "promptZh": "传统液态锂离子电池主要面临什么安全隐患？",
+          "options": [
+            "Thermal runaway triggered by flammable electrolytes during internal short circuits",
+            "Rapid corrosion of ceramic separators at room temperature",
+            "Excessive mechanical rigidity inside smartphone casings",
+            "Complete inability to charge at standard grid voltages"
+          ],
+          "answer": "Thermal runaway triggered by flammable electrolytes during internal short circuits",
+          "explain": "定位第 [1] 段：传统电池依赖易燃液态有机电解液，内部短路时 thermal runaway（热失控）是持续存在的安全隐患。"
+        },
+        {
+          "id": "r1_q2",
+          "type": "Detail",
+          "evidence_para": 1,
+          "prompt": "Why can solid-state electrolytes significantly boost energy density?",
+          "promptZh": "为什么固态电解质能够显著提升能量密度？",
+          "options": [
+            "They enable direct pairing with metallic lithium anodes instead of graphite",
+            "They completely remove the need for any cathode material",
+            "They operate exclusively using liquid organic solvents",
+            "They eliminate all electrical resistance inside the battery pack"
+          ],
+          "answer": "They enable direct pairing with metallic lithium anodes instead of graphite",
+          "explain": "定位第 [2] 段：固态电解质不易燃且具备刚性，可直接搭配金属锂负极（metallic lithium anodes），相对石墨方案有望提升超 40% 能量密度。"
+        },
+        {
+          "id": "r1_q3",
+          "type": "Cause & Effect",
+          "evidence_para": 2,
+          "prompt": "What causes microscopic voids to form along the solid-solid interface?",
+          "promptZh": "是什么导致固-固界面处形成微观空隙？",
+          "options": [
+            "Repeated expansion and contraction of lithium metal during cycling",
+            "Leakage of liquid electrolyte through the outer casing",
+            "Excessively low charging temperatures in vacuum chambers",
+            "Chemical dissolution of graphite anodes into polymer sheets"
+          ],
+          "answer": "Repeated expansion and contraction of lithium metal during cycling",
+          "explain": "定位第 [3] 段：As lithium metal expands and contracts during repeated charge cycles, microscopic voids form along the solid-solid boundary。"
+        },
+        {
+          "id": "r1_q4",
+          "type": "Vocabulary in Context",
+          "evidence_para": 3,
+          "prompt": "In paragraph [4], the phrase 'cost parity' most nearly means ________.",
+          "promptZh": "在第 [4] 段中，短语 'cost parity' 最接近以下哪个意思？",
+          "options": [
+            "reaching an equivalent price level",
+            "doubling manufacturing expenses",
+            "banning competing battery chemistries",
+            "subsidizing raw mineral exports"
+          ],
+          "answer": "reaching an equivalent price level",
+          "explain": "定位第 [4] 段语境：achieve cost parity with mature lithium iron phosphate cells 指「与成熟磷酸铁锂电池达到同等成本/价格水平」。"
+        },
+        {
+          "id": "r1_q5",
+          "type": "Main Idea",
+          "evidence_para": 3,
+          "prompt": "According to analysts in paragraph [4], what is essential for broad commercial competitiveness?",
+          "promptZh": "根据第 [4] 段分析人士的观点，实现广泛商业竞争力的关键是什么？",
+          "options": [
+            "Eliminating costly vacuum deposition manufacturing steps",
+            "Replacing all solid electrolytes with flammable liquid mixtures",
+            "Increasing external casing weight by more than 40 percent",
+            "Restricting solid-state batteries to laboratory testing only"
+          ],
+          "answer": "Eliminating costly vacuum deposition manufacturing steps",
+          "explain": "定位第 [4] 段尾句：去除昂贵的真空沉积（vacuum deposition）步骤是实现成本持平的关键。"
+        }
+      ]
+    },
+    {
+      "id": "r2",
+      "title": "Passage 2: Marine Microplastics and Membrane Filtration Advances",
+      "paragraphs": [
+        "[1] Microplastics—polymer fragments smaller than five millimeters—have been detected from Arctic sea ice to deep ocean trenches. Beyond entering marine food webs through filter-feeding organisms, these particles absorb hydrophobic industrial pollutants onto their weathered surfaces.",
+        "[2] Municipal wastewater treatment plants act as critical gateways because synthetic textile fibers shed during domestic laundry pass straight through coarse bar screens. Standard biological treatment captures a substantial share of larger fragments in sludge, yet millions of sub-micron fibers still escape daily into rivers and coastal waters.",
+        "[3] To close this gap, environmental engineers have begun deploying ultrafiltration membranes paired with electrostatic surface coatings. Unlike conventional sand beds that rely solely on physical pore size, charged nanofiber layers attract and immobilize negatively charged polymer strands even when water flows at high flux.",
+        "[4] Field pilots indicate removal efficiencies exceeding 98 percent, but long-term membrane fouling remains a practical hurdle. Designing low-energy backwash schedules and biodegradable cleaning agents is now the main focus for making advanced filtration viable for smaller coastal municipalities."
+      ],
+      "paragraphsZh": [
+        "[1] 微塑料——尺寸小于 5 毫米的聚合物碎屑——已从北极海冰到深海海沟被广泛检出。除了通过滤食性生物进入海洋食物网外，这些颗粒还会将疏水性工业污染物吸附在其风化表面上。",
+        "[2] 市政污水处理厂是关键拦截节点，因为家庭洗衣过程中脱落的合成纺织纤维会直接穿过粗格栅。标准生物处理工艺能将大部分较大碎屑截留在污泥中，但每天仍有数以百万计的亚微米级纤维逃逸进入河流与近岸水域。",
+        "[3] 为填补这一缺口，环境工程师开始部署带有静电表面涂层的超滤膜。与仅依赖物理孔径的传统砂滤床不同，带电纳米纤维层即使在高通量水流下也能吸附并固定带负电的聚合物纤维。",
+        "[4] 现场中试表明，其去除效率超过 98%，但长期膜污染仍是现实障碍。设计低能耗反冲洗方案与可生物降解清洗剂，已成为使先进过滤技术在规模较小的沿海市政水厂落地可行的核心方向。"
+      ],
+      "questions": [
+        {
+          "id": "r2_q1",
+          "type": "Detail",
+          "evidence_para": 0,
+          "prompt": "Aside from ingestion by filter feeders, what additional hazard do marine microplastics pose?",
+          "promptZh": "除了被滤食性生物摄入外，海洋微塑料还会带来什么额外危害？",
+          "options": [
+            "They bind hydrophobic industrial pollutants onto their surfaces",
+            "They rapidly increase ocean salinity in polar regions",
+            "They dissolve naturally into harmless mineral salts within hours",
+            "They block sunlight from reaching atmospheric ozone layers"
+          ],
+          "answer": "They bind hydrophobic industrial pollutants onto their surfaces",
+          "explain": "定位第 [1] 段：these particles absorb hydrophobic industrial pollutants onto their weathered surfaces。"
+        },
+        {
+          "id": "r2_q2",
+          "type": "Detail",
+          "evidence_para": 1,
+          "prompt": "Why do millions of synthetic fibers still reach coastal waters after standard wastewater treatment?",
+          "promptZh": "为何经过标准污水处理后，仍有数百万计的合成纤维流入近岸水域？",
+          "options": [
+            "Coarse screens and biological stages fail to trap many sub-micron fibers",
+            "Municipal plants deliberately add synthetic textiles to biological sludge",
+            "Domestic washing machines convert all plastic fibers into metal ions",
+            "Wastewater pipes are constructed exclusively out of untreated sand beds"
+          ],
+          "answer": "Coarse screens and biological stages fail to trap many sub-micron fibers",
+          "explain": "定位第 [2] 段：合成纤维能穿过粗格栅，标准生物处理主要截留较大碎屑，亚微米级纤维（sub-micron fibers）仍大量逃逸。"
+        },
+        {
+          "id": "r2_q3",
+          "type": "Comparison",
+          "evidence_para": 2,
+          "prompt": "How do electrostatically coated nanofiber membranes differ from conventional sand beds?",
+          "promptZh": "带静电涂层的纳米纤维膜与传统砂滤床有何不同？",
+          "options": [
+            "They actively attract charged polymer strands rather than relying only on pore size",
+            "They operate without any water flowing through the filtration unit",
+            "They require much larger physical pores to let microplastics pass freely",
+            "They can only capture metal fragments larger than five centimeters"
+          ],
+          "answer": "They actively attract charged polymer strands rather than relying only on pore size",
+          "explain": "定位第 [3] 段：与仅靠物理孔径的砂滤床不同，带电纳米纤维层可主动吸附并固定带负电的聚合物纤维。"
+        },
+        {
+          "id": "r2_q4",
+          "type": "Detail",
+          "evidence_para": 3,
+          "prompt": "What practical limitation currently slows wider adoption of ultrafiltration in smaller coastal towns?",
+          "promptZh": "目前是什么现实障碍减缓了超滤技术在小型沿海城镇的普及？",
+          "options": [
+            "Long-term membrane fouling and the energy needed to clean membranes",
+            "Removal rates dropping below 10 percent during initial field pilots",
+            "Complete absence of synthetic textiles in residential laundry water",
+            "Legal bans against removing microplastics from municipal rivers"
+          ],
+          "answer": "Long-term membrane fouling and the energy needed to clean membranes",
+          "explain": "定位第 [4] 段：long-term membrane fouling（长期膜污染）是主要现实障碍，因此重点在低能耗反冲洗与清洗剂。"
+        },
+        {
+          "id": "r2_q5",
+          "type": "Inference",
+          "evidence_para": 3,
+          "prompt": "What can be inferred from the author's discussion in paragraph [4]?",
+          "promptZh": "从第 [4] 段的论述中可以推断出什么？",
+          "options": [
+            "High filtration accuracy alone is insufficient if operating maintenance is unsustainable",
+            "Field pilots proved that sand beds outperform ultrafiltration membranes",
+            "Biodegradable cleaning agents increase microplastic discharge into oceans",
+            "Small municipalities already possess unlimited budgets for membrane replacement"
+          ],
+          "answer": "High filtration accuracy alone is insufficient if operating maintenance is unsustainable",
+          "explain": "定位第 [4] 段：尽管去除率超 98%，但若无法解决膜污染和清洗能耗问题，小型市政水厂仍难以承担，说明仅靠高过滤率不足以落地。"
+        }
+      ]
+    },
+    {
+      "id": "r3",
+      "title": "Passage 3: Open Data and Reproducibility in Computational Science",
+      "paragraphs": [
+        "[1] Reproducibility—the ability of an independent team to obtain consistent results using the original data and analysis code—forms a cornerstone of computational research. Yet recent cross-disciplinary audits revealed that nearly half of sampled simulation studies could not be re-executed smoothly due to missing scripts or undocumented software dependencies.",
+        "[2] One frequent culprit is 'environment drift': an algorithm trained with one numerical library version may produce subtly different outputs when upgraded packages alter random-number generation or floating-point rounding. Without pinned dependency manifests, even well-intentioned authors struggle to recreate their own figures two years later.",
+        "[3] To strengthen transparency, major engineering journals and funding agencies increasingly mandate persistent repositories, container images, and automated continuous-integration checks prior to publication. Researchers who bundle lightweight containers alongside raw datasets allow reviewers to verify key tables within minutes rather than weeks.",
+        "[4] Critics occasionally worry that strict sharing mandates slow publication timelines or expose sensitive proprietary data. Proponents counter that tiered access protocols and synthetic validation benchmarks protect confidentiality while ensuring that published scientific claims remain genuinely auditable."
+      ],
+      "paragraphsZh": [
+        "[1] 可复现性——即独立研究团队利用原始数据与分析代码得出一致结果的能力——是计算科学研究的基石。然而，近期的跨学科审计显示，在抽样的模拟研究中，近一半因脚本缺失或软件依赖未记录而无法顺利重新运行。",
+        "[2] 一个常见诱因是「环境漂移」：在某一版本数值计算库下训练的算法，当依赖包升级改变了随机数生成或浮点舍入行为时，就可能产出细微不同的输出。如果没有锁定依赖清单，即便本意良好的作者在两年后也难以重现自己的图表。",
+        "[3] 为提升透明度，主流工程期刊与资助机构日益要求在发表前提供持久化代码仓库、容器镜像及自动持续集成校验。将轻量级容器与原始数据集打包发布的学者，能让审稿人在几分钟而非数周内验证核心数据表。",
+        "[4] 批评者有时担心严格的共享规定会拖慢发表周期或暴露敏感专有数据。支持者则回应称，分级访问协议与合成验证基准既能保护机密性，又能确保已发表的科学论断真正经得起审计核验。"
+      ],
+      "questions": [
+        {
+          "id": "r3_q1",
+          "type": "Detail",
+          "evidence_para": 0,
+          "prompt": "Why did nearly half of the audited simulation studies fail to re-execute smoothly?",
+          "promptZh": "为什么在审计抽样的模拟研究中，近一半未能顺利重新运行？",
+          "options": [
+            "Analysis scripts were missing or software dependencies were undocumented",
+            "Independent teams refused to use modern computers",
+            "Journals forbade authors from publishing numerical tables",
+            "Auditors intentionally deleted raw datasets before testing"
+          ],
+          "answer": "Analysis scripts were missing or software dependencies were undocumented",
+          "explain": "定位第 [1] 段：due to missing scripts or undocumented software dependencies。"
+        },
+        {
+          "id": "r3_q2",
+          "type": "Definition / Concept",
+          "evidence_para": 1,
+          "prompt": "What does the term 'environment drift' in paragraph [2] refer to?",
+          "promptZh": "第 [2] 段中的术语「环境漂移（environment drift）」指的是什么？",
+          "options": [
+            "Output shifts caused by updated software libraries altering numerical behavior",
+            "Physical relocation of supercomputers across different climate zones",
+            "Gradual loss of interest among students studying computational science",
+            "Intentional falsification of experimental measurements during peer review"
+          ],
+          "answer": "Output shifts caused by updated software libraries altering numerical behavior",
+          "explain": "定位第 [2] 段：软件库版本升级改变了随机数生成或浮点舍入方式，从而导致输出结果出现细微偏差。"
+        },
+        {
+          "id": "r3_q3",
+          "type": "Detail",
+          "evidence_para": 2,
+          "prompt": "What practical benefit do lightweight containers provide to peer reviewers?",
+          "promptZh": "轻量级容器能为同行评审专家带来什么实际益处？",
+          "options": [
+            "They let reviewers verify key tables in minutes instead of weeks",
+            "They automatically write the literature review section of a paper",
+            "They eliminate the need to collect any original experimental data",
+            "They replace all funding agencies with automated algorithms"
+          ],
+          "answer": "They let reviewers verify key tables in minutes instead of weeks",
+          "explain": "定位第 [3] 段尾句：allow reviewers to verify key tables within minutes rather than weeks。"
+        },
+        {
+          "id": "r3_q4",
+          "type": "Attitude / Counterargument",
+          "evidence_para": 3,
+          "prompt": "How do proponents respond to concerns about protecting sensitive proprietary data?",
+          "promptZh": "支持者如何回应关于保护敏感专有数据的担忧？",
+          "options": [
+            "By recommending tiered access protocols and synthetic validation benchmarks",
+            "By proposing that all proprietary research be banned from journals",
+            "By removing reproducibility checks from computational fields altogether",
+            "By requiring companies to publish private customer records publicly"
+          ],
+          "answer": "By recommending tiered access protocols and synthetic validation benchmarks",
+          "explain": "定位第 [4] 段：tiered access protocols and synthetic validation benchmarks（分级访问协议与合成验证基准）可兼顾机密性与可核验性。"
+        },
+        {
+          "id": "r3_q5",
+          "type": "Main Idea",
+          "evidence_para": 0,
+          "prompt": "Which statement best summarizes the main idea of the passage?",
+          "promptZh": "以下哪一项最能概括本文的主旨？",
+          "options": [
+            "Structured tooling and balanced access policies are vital to make computational science reproducible",
+            "Computational simulations are inherently less accurate than manual calculations",
+            "Upgrading numerical software libraries should be permanently prohibited",
+            "Peer review is no longer necessary once datasets are uploaded online"
+          ],
+          "answer": "Structured tooling and balanced access policies are vital to make computational science reproducible",
+          "explain": "全文围绕计算科学的可复现性痛点（脚本缺失、环境漂移）及解决方案（容器、CI 校验、分级共享机制）展开。"
+        }
+      ]
+    }
+  ]
+}
