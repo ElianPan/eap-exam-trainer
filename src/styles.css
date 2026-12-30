@@ -365,6 +365,62 @@ body {
   line-height: 1.55;
 }
 
+.prompt-zh.is-hint {
+  border-left-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.prompt-tappable {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 4px 6px;
+  margin: -2px -6px 0;
+  transition: background 0.14s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.prompt-tappable:hover,
+.prompt-tappable:active {
+  background: var(--primary-soft);
+}
+
+.prompt-hint-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.prompt-tappable.hint-open .prompt-hint-cue {
+  color: var(--warning);
+}
+
+.btn-danger {
+  border-color: var(--error);
+  background: var(--error);
+  color: #ffffff;
+}
+
+.drill-progress-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.drill-progress-fill {
+  height: 100%;
+  background: var(--success);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
 .alert-banner {
   padding: 10px 12px;
   border-radius: 10px;
@@ -975,7 +1031,7 @@ body {
     min-height: 29px;
     padding: 2px 7px;
     font-size: 12px;
-    max-width: 155px;
+    max-width: 118px;
   }
 
   .badge {

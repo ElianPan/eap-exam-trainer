@@ -54,6 +54,8 @@ const LS_KEYS = {
   memoStarred: 'eap_memo_starred_v1',
   memoDaily: 'eap_memo_daily_v1',
   memoPrefs: 'eap_memo_prefs_v1',
+  drillMastered: 'eap_drill_mastered_v1',
+  drillPrefs: 'eap_drill_prefs_v1',
 };
 
 function emptyProgress() {
@@ -85,6 +87,21 @@ function writeLocalJson(key, value) {
 function todayKey() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadDrillPrefs() {
+  const raw = readLocalJson(LS_KEYS.drillPrefs, {});
+  return {
+    autoNext: !!raw.autoNext,
+    unseenFirst: raw.unseenFirst !== false,
+  };
+}
+
+function saveDrillPrefs() {
+  writeLocalJson(LS_KEYS.drillPrefs, {
+    autoNext: !!state.drillAutoNext,
+    unseenFirst: !!state.drillUnseenFirst,
+  });
 }
 
 function loadMemoDaily() {
@@ -217,6 +234,24 @@ function speakEnglish(text, onDone = null) {
 
 let memoAutoPlayTimer = null;
 let memoAutoPlayRunId = 0;
+let drillAutoNextTimer = null;
+let mockConfirmTimer = null;
+
+function cancelDrillAutoNext() {
+  if (drillAutoNextTimer) {
+    clearTimeout(drillAutoNextTimer);
+    drillAutoNextTimer = null;
+  }
+  if (state) state.drillAutoNextPending = false;
+}
+
+function cancelMockSubmitConfirm() {
+  if (mockConfirmTimer) {
+    clearTimeout(mockConfirmTimer);
+    mockConfirmTimer = null;
+  }
+  if (state?.mock) state.mock.confirmSubmit = false;
+}
 
 function stopMemoAutoPlay() {
   memoAutoPlayRunId += 1;
@@ -231,6 +266,7 @@ function stopMemoAutoPlay() {
 }
 
 const INIT_MEMO_PREFS = loadMemoPrefs();
+const INIT_DRILL_PREFS = loadDrillPrefs();
 
 // ===================== STATE =====================
 const state = {
@@ -254,6 +290,11 @@ const state = {
   drillStreak: 0,
   drillSelected: null,
   drillShowHint: false,
+  drillShowZh: false,
+  drillAutoNext: INIT_DRILL_PREFS.autoNext,
+  drillUnseenFirst: INIT_DRILL_PREFS.unseenFirst,
+  drillAutoNextPending: false,
+  drillMastered: readLocalJson(LS_KEYS.drillMastered, {}),
 
   // Part IV reading drill state
   readingIdx: 0,
@@ -261,6 +302,7 @@ const state = {
   readingShowZh: false,
   readingEvidencePara: -1,
   readingAnswers: {},
+  readingRevealedZh: {},
 
   // Timed mock exam state
   mock: {
@@ -269,6 +311,7 @@ const state = {
     flags: {},
     idx: 0,
     submitted: false,
+    confirmSubmit: false,
     savedToCloud: false,
     showPassageZh: false,
     secsLeft: 65 * 60,
@@ -285,6 +328,7 @@ const state = {
     queue: [],
     idx: 0,
     selected: null,
+    showZh: false,
   },
 
   // Memorization checklist state
@@ -339,8 +383,20 @@ function canPersistPersonalData() {
 }
 
 // ===================== QUESTION BUILDERS =====================
+function extractPart2Hint(explain) {
+  const s = String(explain || '');
+  let m = s.match(/解析：([^；;。]+)/);
+  if (m) return `同义词群核心含义：${m[1].trim()}（找出偏离此义的 1 个词）`;
+  m = s.match(/同属「[^（]+（([^）]+)）」/);
+  if (m) return `同义词群核心含义：${m[1].trim()}（找出偏离此义的 1 个词）`;
+  m = s.match(/均表[^「]*「([^」]+)」/);
+  if (m) return `同义词群核心含义：${m[1].trim()}（找出偏离此义的 1 个词）`;
+  return '';
+}
+
 const PROMPT_ZH_MAP = {};
 BANK.part1.forEach((x) => { if (x.promptZh) PROMPT_ZH_MAP[x.id] = x.promptZh; });
+BANK.part2.forEach((x) => { const h = extractPart2Hint(x.explain); if (h) PROMPT_ZH_MAP[x.id] = h; });
 BANK.part3.forEach((x) => { if (x.promptZh) PROMPT_ZH_MAP[x.id] = x.promptZh; });
 BANK.part4.forEach((p) => p.questions.forEach((q) => { if (q.promptZh) PROMPT_ZH_MAP[q.id] = q.promptZh; }));
 
@@ -348,9 +404,25 @@ function lookupPromptZh(id) {
   return PROMPT_ZH_MAP[id] || '';
 }
 
-function renderPromptZh(zh) {
+function renderPromptZh(zh, isHint = false) {
   if (!zh) return '';
-  return `<div class="prompt-zh"><strong>题干翻译：</strong>${esc(zh)}</div>`;
+  return `<div class="prompt-zh ${isHint ? 'is-hint' : ''}"><strong>${isHint ? '💡 中文提示：' : '题干翻译：'}</strong>${esc(zh)}</div>`;
+}
+
+function getQuestionSpeechText(q, done = false) {
+  if (!q) return '';
+  if (q.part === 'p1') {
+    return done && q.answer ? `${q.answer}. ${q.prompt}` : q.prompt;
+  }
+  if (q.part === 'p2') {
+    const opts = q.options || q._options || [];
+    return opts.join(', ');
+  }
+  if (q.part === 'p3') {
+    const fill = done && q.answer ? q.answer : 'blank';
+    return String(q.prompt || '').replace(/_{2,}/g, fill);
+  }
+  return q.prompt || '';
 }
 
 function makeP1(item) {
@@ -377,7 +449,7 @@ function makeP2(item) {
     meta: `Part II · ${item.source}`,
     instruction: 'Choose the word which is NOT synonymous to the others:',
     prompt: '以下 4 个词中，哪一个「不是」其余三个词的同义词？',
-    promptZh: '',
+    promptZh: extractPart2Hint(item.explain),
     options: shuffle(item.options),
     answer: item.answer,
     explain: item.explain,
@@ -750,30 +822,75 @@ function buildDynamicFilters() {
 const FILTERS = buildDynamicFilters();
 
 function rebuildDrillQueue() {
+  cancelDrillAutoNext();
   const f = state.drillFilter;
+  let pool = [];
   if (state.drillPart === 'p1') {
-    state.drillQueue = shuffle(BANK.part1.filter((x) => f === 'all' || String(x.unit) === f)).map(makeP1);
+    pool = BANK.part1.filter((x) => f === 'all' || String(x.unit) === f).map(makeP1);
   } else if (state.drillPart === 'p2') {
-    state.drillQueue = shuffle(
-      BANK.part2.filter((x) => f === 'all' || (f === 'odd' ? x.id.startsWith('p2_odd') : x.id.startsWith('p2_grp')))
-    ).map(makeP2);
+    pool = BANK.part2
+      .filter((x) => f === 'all' || (f === 'odd' ? x.id.startsWith('p2_odd') : x.id.startsWith('p2_grp')))
+      .map(makeP2);
   } else if (state.drillPart === 'p3') {
-    state.drillQueue = shuffle(
-      BANK.part3.filter((x) => f === 'all' || extractSourcePrefix(x.source) === f)
-    ).map(makeP3);
+    pool = BANK.part3.filter((x) => f === 'all' || extractSourcePrefix(x.source) === f).map(makeP3);
   }
+
+  if (state.drillUnseenFirst) {
+    const unseen = pool.filter((x) => !state.drillMastered[x.id]);
+    const seen = pool.filter((x) => !!state.drillMastered[x.id]);
+    state.drillQueue = [...shuffle(unseen), ...shuffle(seen)];
+  } else {
+    state.drillQueue = shuffle(pool);
+  }
+
   state.drillIdx = 0;
   state.drillSelected = null;
   state.drillShowHint = false;
+  state.drillShowZh = false;
+}
+
+function advanceDrill(delta) {
+  cancelDrillAutoNext();
+  if (!state.drillQueue.length) return;
+  state.drillIdx = (state.drillIdx + delta + state.drillQueue.length) % state.drillQueue.length;
+  state.drillSelected = null;
+  state.drillShowHint = false;
+  state.drillShowZh = false;
+  render();
 }
 
 async function answerDrill(opt) {
   if (state.drillSelected !== null) return;
+  cancelDrillAutoNext();
   const q = state.drillQueue[state.drillIdx % state.drillQueue.length];
   state.drillSelected = opt;
   const ok = opt === q.answer;
   state.drillStreak = ok ? state.drillStreak + 1 : 0;
+  if (ok) {
+    state.drillMastered[q.id] = true;
+    writeLocalJson(LS_KEYS.drillMastered, state.drillMastered);
+  }
+  state.drillAutoNextPending = ok && state.drillAutoNext;
   render();
+
+  requestAnimationFrame(() => {
+    const fb = document.querySelector('.one-screen-body .feedback');
+    if (fb) {
+      try {
+        fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch {}
+    }
+  });
+
+  if (ok && state.drillAutoNext) {
+    const expectedIdx = state.drillIdx;
+    drillAutoNextTimer = setTimeout(() => {
+      drillAutoNextTimer = null;
+      if (state.mode === 'drill' && state.drillPart !== 'p4' && state.drillIdx === expectedIdx && state.drillSelected !== null) {
+        advanceDrill(1);
+      }
+    }, 900);
+  }
 
   if (canPersistPersonalData()) {
     try {
@@ -788,6 +905,7 @@ async function answerDrill(opt) {
 
 // ===================== MOCK EXAM LOGIC =====================
 function initMockExam() {
+  cancelMockSubmitConfirm();
   if (state.mock.timerId) clearInterval(state.mock.timerId);
   const q1 = shuffle(BANK.part1).slice(0, 15).map((x) => ({ ...makeP1(x), pts: 1, sec: 1 }));
   const q2 = shuffle(BANK.part2).slice(0, 10).map((x) => ({ ...makeP2(x), pts: 1, sec: 2 }));
@@ -830,6 +948,7 @@ function initMockExam() {
     flags: {},
     idx: 0,
     submitted: false,
+    confirmSubmit: false,
     savedToCloud: false,
     showPassageZh: false,
     secsLeft: 65 * 60,
@@ -857,6 +976,7 @@ function fmtClock(secs) {
 
 async function submitMock() {
   if (state.mock.submitted) return;
+  cancelMockSubmitConfirm();
   state.mock.submitted = true;
   state.mock.running = false;
 
@@ -1005,14 +1125,21 @@ function renderDrill() {
         const done = chosen !== undefined;
         const ok = chosen === q.answer;
         const saved = !!state.mistakes[q.id];
+        const zhOpen = !!state.readingRevealedZh[q.id];
         return `
           <div class="subcard stack">
             <div class="row-between">
               <span class="badge">Q${qi + 1} · ${esc(q.type)} (2分)</span>
-              <button class="btn btn-sm" data-hl-para="${q.evidence_para}">定位证据段 [${q.evidence_para + 1}]</button>
+              <div class="row-gap">
+                <button class="btn btn-sm" data-rspeak="${q.id}" title="朗读题干">🔊</button>
+                <button class="btn btn-sm" data-hl-para="${q.evidence_para}">定位证据段 [${q.evidence_para + 1}]</button>
+              </div>
             </div>
-            <div style="font-weight:600;font-size:14.5px;">${esc(q.prompt)}</div>
-            ${done ? renderPromptZh(q.promptZh) : ''}
+            <div class="${!done && q.promptZh ? `prompt-tappable ${zhOpen ? 'hint-open' : ''}` : ''}" ${!done && q.promptZh ? `data-r-zh="${q.id}" role="button" tabindex="0"` : ''}>
+              <div style="font-weight:600;font-size:14.5px;">${esc(q.prompt)}</div>
+              ${!done && q.promptZh ? `<div class="prompt-hint-cue">${zhOpen ? '💡 点题干收起中文提示' : '💡 点题干看中文提示'}</div>` : ''}
+            </div>
+            ${done ? renderPromptZh(q.promptZh, false) : zhOpen ? renderPromptZh(q.promptZh, true) : ''}
             <div class="stack">
               ${q.options
                 .map((o, oi) => {
@@ -1078,19 +1205,27 @@ function renderDrill() {
   const done = state.drillSelected !== null;
   const ok = state.drillSelected === q.answer;
   const isSavedMistake = !!state.mistakes[q.id];
+  const masteredInQueue = state.drillQueue.reduce((acc, it) => acc + (state.drillMastered[it.id] ? 1 : 0), 0);
+  const masteredPct = state.drillQueue.length ? Math.round((masteredInQueue / state.drillQueue.length) * 100) : 0;
 
   return `
     <section class="card stack-lg one-screen-card">
       <div class="scroll-row">${partBtns}</div>
 
+      <div class="drill-progress-bar" title="本组已答对 ${masteredInQueue}/${state.drillQueue.length} 题">
+        <div class="drill-progress-fill" style="width:${masteredPct}%"></div>
+      </div>
+
       <div class="row-between">
-        <div class="row-gap">
+        <div class="row-gap" style="flex-wrap:nowrap;">
           <select class="select-box" id="drill-filter-sel">${filterOpts}</select>
-          <button class="btn btn-sm" data-action="drill-reshuffle">重排</button>
+          <button class="btn btn-sm" data-action="drill-reshuffle" title="未刷题目优先重排">重排</button>
+          <button class="btn btn-sm ${state.drillAutoNext ? 'btn-soft' : ''}" data-action="toggle-autonext" title="答对后自动切下一题">⚡${state.drillAutoNext ? '自动:开' : '自动'}</button>
         </div>
-        <div class="row-gap muted mono">
+        <div class="row-gap muted mono" style="flex-wrap:nowrap;">
           <span>${(state.drillIdx % state.drillQueue.length) + 1}/${state.drillQueue.length}</span>
-          <span>连对 ${state.drillStreak}</span>
+          <span class="mobile-hide" title="本组已答对题数">✓${masteredInQueue}</span>
+          <span title="当前连对">🔥${state.drillStreak}</span>
         </div>
       </div>
 
@@ -1098,11 +1233,17 @@ function renderDrill() {
         <div class="subcard stack">
           <div class="row-between">
             <span class="badge badge-muted">${esc(q.meta)}</span>
-            ${q.clue ? `<button class="btn btn-sm" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
+            <div class="row-gap">
+              <button class="btn btn-sm" data-action="drill-speak" title="朗读英文（快捷键 R）">🔊</button>
+              ${q.clue ? `<button class="btn btn-sm ${state.drillShowHint ? 'btn-soft' : ''}" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
+            </div>
           </div>
           <div class="muted mobile-hide">${esc(q.instruction)}</div>
-          <div class="prompt-text">${esc(q.prompt)}</div>
-          ${done ? renderPromptZh(q.promptZh) : ''}
+          <div class="${!done && q.promptZh ? `prompt-tappable ${state.drillShowZh ? 'hint-open' : ''}` : ''}" ${!done && q.promptZh ? 'data-action="toggle-drill-zh" role="button" tabindex="0"' : ''}>
+            <div class="prompt-text">${esc(q.prompt)}</div>
+            ${!done && q.promptZh ? `<div class="prompt-hint-cue">${state.drillShowZh ? '💡 点题干收起中文提示' : '💡 想不出来？点一下题干看中文提示'}</div>` : ''}
+          </div>
+          ${done ? renderPromptZh(q.promptZh, false) : state.drillShowZh ? renderPromptZh(q.promptZh, true) : ''}
           ${q.clue && state.drillShowHint ? `<div class="muted">语境提示：<strong>${esc(q.clue)}</strong></div>` : ''}
         </div>
 
@@ -1124,8 +1265,9 @@ function renderDrill() {
 
         ${
           done
-            ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+            ? `<div class="feedback ${ok ? 'ok' : 'bad'}" data-action="pause-autonext">
                  <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
+                 ${ok && state.drillAutoNextPending ? `<div class="muted" style="margin-top:4px;">⚡ 即将自动下一题（点此停留）</div>` : ''}
                  ${
                    !ok
                      ? canPersistPersonalData()
@@ -1160,6 +1302,8 @@ function renderMock() {
   const ms = m.maxScores;
   const off = m.secOffsets;
   const isOneScreenMock = !cur.passage && !m.submitted;
+  const answeredCount = Object.keys(m.answers).length;
+  const unansweredCount = m.questions.length - answeredCount;
 
   const resultHtml = m.submitted && m.result
     ? `<div class="subcard stack" style="border-color:var(--primary);">
@@ -1242,6 +1386,12 @@ function renderMock() {
     ms.s4 ? `<button class="pill ${cur.sec === 4 ? 'active' : ''}" data-msec="${off[4]}">Part IV (${off[4] + 1}-${m.questions.length})</button>` : '',
   ].join('');
 
+  const submitBtnHtml = m.submitted
+    ? `<button class="btn btn-primary btn-sm" data-action="mock-submit" disabled>已交卷</button>`
+    : m.confirmSubmit && unansweredCount > 0
+    ? `<button class="btn btn-danger btn-sm" data-action="mock-submit">确认交卷?(剩${unansweredCount}题)</button>`
+    : `<button class="btn btn-primary btn-sm" data-action="mock-submit">交卷</button>`;
+
   return `
     <section class="card stack-lg ${isOneScreenMock ? 'one-screen-card' : ''}">
       <div class="row-between">
@@ -1252,12 +1402,12 @@ function renderMock() {
         <div class="row-gap mobile-spread">
           <div class="row-gap">
             <span class="timer-pill" id="mock-timer-val">${fmtClock(m.secsLeft)}</span>
-            <span class="muted mono mobile-only">${Object.keys(m.answers).length}/${m.questions.length}</span>
+            <span class="muted mono mobile-only">${answeredCount}/${m.questions.length}</span>
           </div>
           <div class="row-gap">
             <button class="btn btn-sm" data-action="mock-pause">${m.running ? '暂停' : '继续'}</button>
             <button class="btn btn-sm" data-action="mock-new">换新卷</button>
-            <button class="btn btn-primary btn-sm" data-action="mock-submit" ${m.submitted ? 'disabled' : ''}>交卷</button>
+            ${submitBtnHtml}
           </div>
         </div>
       </div>
@@ -1267,7 +1417,7 @@ function renderMock() {
       <div class="stack">
         <div class="row-between">
           <div class="scroll-row">${secButtons}</div>
-          <span class="muted mono mobile-hide">已答 ${Object.keys(m.answers).length} / ${m.questions.length}</span>
+          <span class="muted mono mobile-hide">已答 ${answeredCount} / ${m.questions.length}</span>
         </div>
         <div class="nav-dots">${dotsHtml}</div>
       </div>
@@ -1282,7 +1432,7 @@ function renderMock() {
           </div>
           <div class="muted mobile-hide">${esc(cur.instruction)}</div>
           <div class="prompt-text">${esc(cur.prompt)}</div>
-          ${m.submitted ? renderPromptZh(cur.promptZh) : ''}
+          ${m.submitted ? renderPromptZh(cur.promptZh, false) : ''}
         </div>
 
         <div class="opt-grid">${optsHtml}</div>
@@ -1328,41 +1478,54 @@ function renderMistakes() {
     const item = md.queue[md.idx];
     const done = md.selected !== null;
     const ok = md.selected === item.answer;
+    const itemZh = lookupPromptZh(item.questionId);
     return `
-      <section class="card stack-lg">
+      <section class="card stack-lg one-screen-card">
         <div class="row-between">
-          <span class="badge">错题重刷 ${md.idx + 1} / ${md.queue.length} · ${esc(item.meta)}</span>
-          <button class="btn btn-sm" data-action="md-exit">返回列表</button>
+          <span class="badge">错题重刷 ${md.idx + 1}/${md.queue.length} · ${esc(item.meta)}</span>
+          <div class="row-gap">
+            <button class="btn btn-sm" data-action="md-speak" title="朗读英文">🔊</button>
+            <button class="btn btn-sm" data-action="md-exit">返回列表</button>
+          </div>
         </div>
-        <div class="subcard">
-          <div class="prompt-text">${esc(item.prompt)}</div>
-          ${done ? renderPromptZh(lookupPromptZh(item.questionId)) : ''}
+
+        <div class="one-screen-body">
+          <div class="subcard stack">
+            <div class="${!done && itemZh ? `prompt-tappable ${md.showZh ? 'hint-open' : ''}` : ''}" ${!done && itemZh ? 'data-action="toggle-md-zh" role="button" tabindex="0"' : ''}>
+              <div class="prompt-text">${esc(item.prompt)}</div>
+              ${!done && itemZh ? `<div class="prompt-hint-cue">${md.showZh ? '💡 点题干收起中文提示' : '💡 想不出来？点一下题干看中文提示'}</div>` : ''}
+            </div>
+            ${done ? renderPromptZh(itemZh, false) : md.showZh ? renderPromptZh(itemZh, true) : ''}
+          </div>
+
+          <div class="opt-grid">
+            ${item._options
+              .map((o, i) => {
+                let cls = 'opt-btn';
+                if (done) {
+                  if (o === item.answer) cls += ' correct';
+                  else if (o === md.selected) cls += ' wrong';
+                }
+                return `<button class="${cls}" data-mdopt="${esc(o)}" ${done ? 'disabled' : ''}>
+                  <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
+                  <span>${esc(o)}</span>
+                </button>`;
+              })
+              .join('')}
+          </div>
+
+          ${
+            done
+              ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+                   <strong>${ok ? '✓ 答对已毕业（已从错题本移除）！' : '✗ 仍需巩固（继续保留）'}</strong> ${esc(item.explain)}
+                 </div>`
+              : ''
+          }
         </div>
-        <div class="opt-grid">
-          ${item._options
-            .map((o, i) => {
-              let cls = 'opt-btn';
-              if (done) {
-                if (o === item.answer) cls += ' correct';
-                else if (o === md.selected) cls += ' wrong';
-              }
-              return `<button class="${cls}" data-mdopt="${esc(o)}" ${done ? 'disabled' : ''}>
-                <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
-                <span>${esc(o)}</span>
-              </button>`;
-            })
-            .join('')}
-        </div>
-        ${
-          done
-            ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
-                 <strong>${ok ? '✓ 答对已毕业（已从错题本移除）！' : '✗ 仍需巩固（继续保留）'}</strong> ${esc(item.explain)}
-               </div>`
-            : ''
-        }
-        <div class="row-between">
-          <span></span>
-          <button class="btn btn-primary" data-action="md-next">下一道错题 →</button>
+
+        <div class="row-between one-screen-footer">
+          <button class="btn" data-action="md-exit">退出重刷</button>
+          <button class="btn btn-primary" style="flex:1;max-width:220px;" data-action="md-next">下一道错题 →</button>
         </div>
       </section>
     `;
@@ -1387,10 +1550,13 @@ function renderMistakes() {
                 <div class="subcard stack">
                   <div class="row-between">
                     <span class="badge badge-muted">${esc(m.meta)} · 错 ${m.wrongCount} 次</span>
-                    <button class="btn btn-sm" data-del-mistake="${esc(m.questionId)}">移出</button>
+                    <div class="row-gap">
+                      <button class="btn btn-sm" data-mspeak="${esc(m.questionId)}" title="朗读英文">🔊</button>
+                      <button class="btn btn-sm" data-del-mistake="${esc(m.questionId)}">移出</button>
+                    </div>
                   </div>
                   <div style="font-weight:600;font-size:14.5px;">${esc(m.prompt)}</div>
-                  ${renderPromptZh(lookupPromptZh(m.questionId))}
+                  ${renderPromptZh(lookupPromptZh(m.questionId), false)}
                   <div class="muted"><strong>正解：${esc(m.answer)}</strong> · ${esc(m.explain)}</div>
                 </div>`
                 )
@@ -1789,7 +1955,7 @@ function renderMemoFlashcardHtml() {
         ${entry._retry ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">回炉</span>' : ''}
         ${state.memo.fcAutoPlay ? '<span class="badge" style="background:var(--primary-soft);color:var(--primary);">🎧 连播</span>' : ''}
       </div>
-      <span class="muted">左滑重来 / 右滑已背会</span>
+      <span class="muted"><span class="mobile-hide">点卡翻面 · </span>左右滑切卡</span>
     </div>
 
     <div class="fc-stage ${flipped ? 'flipped' : ''}" id="fc-stage" data-fc-action="flip">
@@ -2112,7 +2278,7 @@ function handleFlashcardAction(act) {
 }
 
 function bindFlashcardSwipe(stage) {
-  let startX = 0;
+  let startX = -1;
   let startY = 0;
   let dx = 0;
   let swiping = false;
@@ -2123,7 +2289,13 @@ function bindFlashcardSwipe(stage) {
     'touchstart',
     (e) => {
       if (e.touches.length !== 1) return;
-      startX = e.touches[0].clientX;
+      const tx = e.touches[0].clientX;
+      // Ignore screen-edge touches so iOS Chrome Back/Forward swipe gestures are never hijacked
+      if (tx < 24 || tx > window.innerWidth - 24) {
+        startX = -1;
+        return;
+      }
+      startX = tx;
       startY = e.touches[0].clientY;
       dx = 0;
       swiping = false;
@@ -2135,7 +2307,7 @@ function bindFlashcardSwipe(stage) {
   stage.addEventListener(
     'touchmove',
     (e) => {
-      if (e.touches.length !== 1) return;
+      if (startX < 0 || e.touches.length !== 1) return;
       const curX = e.touches[0].clientX - startX;
       const curY = e.touches[0].clientY - startY;
       if (!swiping && Math.abs(curX) > 14 && Math.abs(curX) > Math.abs(curY) * 1.2) {
@@ -2157,7 +2329,11 @@ function bindFlashcardSwipe(stage) {
   );
 
   stage.addEventListener('touchend', () => {
-    if (!swiping) return;
+    if (!swiping) {
+      startX = -1;
+      return;
+    }
+    startX = -1;
     suppressedClick = true;
     stage.classList.remove('swiping', 'swipe-ok', 'swipe-retry');
     stage.style.transform = '';
@@ -2296,7 +2472,8 @@ function render() {
   const oneScreenActive =
     (state.mode === 'drill' && state.drillPart !== 'p4') ||
     (state.mode === 'memo' && state.memo.viewMode === 'card') ||
-    (state.mode === 'mock' && !!curMockQ && !curMockQ.passage && !state.mock.submitted);
+    (state.mode === 'mock' && !!curMockQ && !curMockQ.passage && !state.mock.submitted) ||
+    (state.mode === 'mistakes' && state.mistakeDrill.active && state.mistakeDrill.queue.length > 0);
 
   document.body.classList.toggle('zen-mode', zenActive);
   document.body.classList.toggle('one-screen-mode', oneScreenActive);
@@ -2324,6 +2501,8 @@ function render() {
 function bindEvents() {
   document.querySelectorAll('[data-mode]').forEach((el) => {
     el.addEventListener('click', () => {
+      cancelDrillAutoNext();
+      cancelMockSubmitConfirm();
       if (el.dataset.mode !== 'memo') {
         stopMemoAutoPlay();
         state.memo.zenMode = false;
@@ -2362,6 +2541,7 @@ function bindEvents() {
   // Drill controls
   document.querySelectorAll('[data-dpart]').forEach((el) => {
     el.addEventListener('click', () => {
+      cancelDrillAutoNext();
       state.drillPart = el.dataset.dpart;
       state.drillFilter = 'all';
       if (state.drillPart !== 'p4') rebuildDrillQueue();
@@ -2382,21 +2562,36 @@ function bindEvents() {
     rebuildDrillQueue();
     render();
   });
+  document.querySelector('[data-action="toggle-autonext"]')?.addEventListener('click', () => {
+    cancelDrillAutoNext();
+    state.drillAutoNext = !state.drillAutoNext;
+    saveDrillPrefs();
+    render();
+  });
   document.querySelector('[data-action="toggle-hint"]')?.addEventListener('click', () => {
     state.drillShowHint = !state.drillShowHint;
     render();
   });
-  document.querySelector('[data-action="drill-next"]')?.addEventListener('click', () => {
-    state.drillIdx = (state.drillIdx + 1) % state.drillQueue.length;
-    state.drillSelected = null;
-    state.drillShowHint = false;
+  document.querySelector('[data-action="toggle-drill-zh"]')?.addEventListener('click', () => {
+    state.drillShowZh = !state.drillShowZh;
     render();
   });
+  document.querySelector('[data-action="drill-speak"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
+    speakEnglish(getQuestionSpeechText(q, state.drillSelected !== null));
+  });
+  document.querySelector('[data-action="pause-autonext"]')?.addEventListener('click', () => {
+    if (state.drillAutoNextPending) {
+      cancelDrillAutoNext();
+      render();
+    }
+  });
+  document.querySelector('[data-action="drill-next"]')?.addEventListener('click', () => {
+    advanceDrill(1);
+  });
   document.querySelector('[data-action="drill-prev"]')?.addEventListener('click', () => {
-    state.drillIdx = (state.drillIdx - 1 + state.drillQueue.length) % state.drillQueue.length;
-    state.drillSelected = null;
-    state.drillShowHint = false;
-    render();
+    advanceDrill(-1);
   });
   document.querySelectorAll('[data-dopt]').forEach((el) => {
     el.addEventListener('click', () => answerDrill(el.dataset.dopt));
@@ -2416,6 +2611,7 @@ function bindEvents() {
       state.readingIdx = Number(el.dataset.ridx);
       state.readingEvidencePara = -1;
       state.readingShowZh = false;
+      state.readingRevealedZh = {};
       render();
     });
   });
@@ -2429,10 +2625,29 @@ function bindEvents() {
     render();
   });
   document.querySelector('[data-action="reset-passage"]')?.addEventListener('click', () => {
-    BANK.part4[state.readingIdx].questions.forEach((q) => delete state.readingAnswers[q.id]);
+    BANK.part4[state.readingIdx].questions.forEach((q) => {
+      delete state.readingAnswers[q.id];
+      delete state.readingRevealedZh[q.id];
+    });
     state.readingEvidencePara = -1;
     state.readingShowZh = false;
     render();
+  });
+  document.querySelectorAll('[data-r-zh]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const qid = el.dataset.rZh;
+      if (state.readingRevealedZh[qid]) delete state.readingRevealedZh[qid];
+      else state.readingRevealedZh[qid] = true;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-rspeak]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const passage = BANK.part4[state.readingIdx];
+      const qObj = passage?.questions.find((x) => x.id === el.dataset.rspeak);
+      if (qObj) speakEnglish(qObj.prompt);
+    });
   });
   document.querySelectorAll('[data-hl-para]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -2529,7 +2744,23 @@ function bindEvents() {
     render();
   });
   document.querySelector('[data-action="mock-new"]')?.addEventListener('click', initMockExam);
-  document.querySelector('[data-action="mock-submit"]')?.addEventListener('click', submitMock);
+  document.querySelector('[data-action="mock-submit"]')?.addEventListener('click', () => {
+    const unanswered = state.mock.questions.length - Object.keys(state.mock.answers).length;
+    if (unanswered > 0 && !state.mock.confirmSubmit) {
+      cancelMockSubmitConfirm();
+      state.mock.confirmSubmit = true;
+      render();
+      mockConfirmTimer = setTimeout(() => {
+        mockConfirmTimer = null;
+        if (state.mock.confirmSubmit) {
+          state.mock.confirmSubmit = false;
+          render();
+        }
+      }, 3500);
+      return;
+    }
+    submitMock();
+  });
   document.querySelector('[data-action="toggle-mock-passage-zh"]')?.addEventListener('click', () => {
     state.mock.showPassageZh = !state.mock.showPassageZh;
     render();
@@ -2542,17 +2773,35 @@ function bindEvents() {
   document.querySelectorAll('[data-del-mistake]').forEach((el) => {
     el.addEventListener('click', () => removeMistakeDoc(el.dataset.delMistake));
   });
+  document.querySelectorAll('[data-mspeak]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const m = state.mistakes[el.dataset.mspeak];
+      if (m) speakEnglish(getQuestionSpeechText(m, true));
+    });
+  });
   document.querySelector('[data-action="md-start"]')?.addEventListener('click', () => {
     const queue = shuffle(Object.values(state.mistakes)).map((m) => ({
       ...m,
       _options: lookupOptionsForMistake(m),
     }));
-    state.mistakeDrill = { active: true, queue, idx: 0, selected: null };
+    state.mistakeDrill = { active: true, queue, idx: 0, selected: null, showZh: false };
     render();
   });
-  document.querySelector('[data-action="md-exit"]')?.addEventListener('click', () => {
-    state.mistakeDrill.active = false;
+  document.querySelectorAll('[data-action="md-exit"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mistakeDrill.active = false;
+      render();
+    });
+  });
+  document.querySelector('[data-action="toggle-md-zh"]')?.addEventListener('click', () => {
+    state.mistakeDrill.showZh = !state.mistakeDrill.showZh;
     render();
+  });
+  document.querySelector('[data-action="md-speak"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = state.mistakeDrill.queue[state.mistakeDrill.idx];
+    if (item) speakEnglish(getQuestionSpeechText(item, state.mistakeDrill.selected !== null));
   });
   document.querySelectorAll('[data-mdopt]').forEach((el) => {
     el.addEventListener('click', async () => {
@@ -2562,12 +2811,19 @@ function bindEvents() {
       md.selected = el.dataset.mdopt;
       const ok = md.selected === item.answer;
       render();
+      requestAnimationFrame(() => {
+        const fb = document.querySelector('.one-screen-body .feedback');
+        if (fb) {
+          try { fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch {}
+        }
+      });
       if (ok) await removeMistakeDoc(item.questionId);
     });
   });
   document.querySelector('[data-action="md-next"]')?.addEventListener('click', () => {
     state.mistakeDrill.idx += 1;
     state.mistakeDrill.selected = null;
+    state.mistakeDrill.showZh = false;
     render();
   });
 
@@ -2753,7 +3009,13 @@ document.addEventListener('keydown', (e) => {
 
   if (state.mode !== 'drill' || state.drillPart === 'p4') return;
   const idxMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
-  if (k in idxMap && state.drillSelected === null) {
+  if (k === 'h' && state.drillSelected === null) {
+    state.drillShowZh = !state.drillShowZh;
+    render();
+  } else if (k === 'r') {
+    const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
+    speakEnglish(getQuestionSpeechText(q, state.drillSelected !== null));
+  } else if (k in idxMap && state.drillSelected === null) {
     document.querySelector(`[data-didx="${idxMap[k]}"]`)?.click();
   } else if ((k === 'enter' || k === 'arrowright') && state.drillSelected !== null) {
     document.querySelector('[data-action="drill-next"]')?.click();
