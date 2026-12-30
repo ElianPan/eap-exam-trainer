@@ -57,6 +57,7 @@ const LS_KEYS = {
   memoDaily: 'eap_memo_daily_v1',
   memoPrefs: 'eap_memo_prefs_v1',
   drillMastered: 'eap_drill_mastered_v1',
+  drillUncertain: 'eap_drill_uncertain_v1',
   drillPrefs: 'eap_drill_prefs_v1',
   drillSession: 'eap_drill_session_v1',
 };
@@ -104,6 +105,11 @@ function saveMemoStarred(map, sync = true) {
 
 function saveDrillMastered(map, sync = true) {
   writeLocalJson(LS_KEYS.drillMastered, map);
+  if (sync) scheduleUserSync(true);
+}
+
+function saveDrillUncertain(map, sync = true) {
+  writeLocalJson(LS_KEYS.drillUncertain, map);
   if (sync) scheduleUserSync(true);
 }
 
@@ -347,10 +353,16 @@ const state = {
   drillSelected: null,
   drillShowHint: false,
   drillShowZh: false,
+  drillUsedHint: false,
   drillAutoNext: INIT_DRILL_PREFS.autoNext,
   drillUnseenFirst: INIT_DRILL_PREFS.unseenFirst,
   drillAutoNextPending: false,
   drillMastered: readLocalJson(LS_KEYS.drillMastered, {}),
+  drillUncertain: readLocalJson(LS_KEYS.drillUncertain, {}),
+  drillQuestionShownAt: Date.now(),
+  drillLastResponseMs: 0,
+  drillLastOutcome: null, // 'mastered' | 'graduated' | 'hint-uncertain' | 'manual-uncertain' | 'wrong' | null
+  drillRequeueCurrent: false,
   proficiency: {
     report: null,
     signature: '',
@@ -385,13 +397,15 @@ const state = {
     maxScores: { s1: 15, s2: 10, s3: 15, s4: 30, total: 70 },
   },
 
-  // Mistake notebook drill state
+  // Mistake notebook & uncertain retest drill state
   mistakeDrill: {
     active: false,
+    mode: 'mistakes', // 'mistakes' | 'uncertain'
     queue: [],
     idx: 0,
     selected: null,
     showZh: false,
+    usedHint: false,
   },
 
   // Memorization checklist state
@@ -454,6 +468,37 @@ function csvToMap(csv) {
   return m;
 }
 
+function encodeDrillSyncCsv(masteredMap, uncertainMap, maxBytes) {
+  const merged = {};
+  Object.keys(masteredMap || {}).forEach((k) => {
+    if (masteredMap[k] && VALID_ID_RE.test(k) && !k.startsWith('u-')) merged[k] = true;
+  });
+  Object.keys(uncertainMap || {}).forEach((k) => {
+    if (uncertainMap[k] && !merged[k] && VALID_ID_RE.test(k) && !k.startsWith('u-')) {
+      merged[`u-${k}`] = true;
+    }
+  });
+  return mapToCsv(merged, maxBytes);
+}
+
+function decodeDrillSyncCsv(csv) {
+  const mastered = {};
+  const uncertain = {};
+  if (!csv || typeof csv !== 'string') return { mastered, uncertain };
+  csv.split(',').forEach((raw) => {
+    const token = raw.trim();
+    if (!token || !VALID_ID_RE.test(token)) return;
+    if (token.startsWith('u-')) {
+      const id = token.slice(2);
+      if (id && VALID_ID_RE.test(id)) uncertain[id] = true;
+    } else {
+      mastered[token] = true;
+    }
+  });
+  Object.keys(mastered).forEach((id) => { delete uncertain[id]; });
+  return { mastered, uncertain };
+}
+
 function buildUserSyncPayload(uid) {
   const t = todayKey();
   const daily = state.memo.daily?.date === t ? state.memo.daily : { date: t, count: 0 };
@@ -461,7 +506,7 @@ function buildUserSyncPayload(uid) {
   const safeFilter = String(state.drillFilter || 'all').slice(0, 48) || 'all';
   return {
     ownerId: uid,
-    drillMasteredCsv: mapToCsv(state.drillMastered, 8000),
+    drillMasteredCsv: encodeDrillSyncCsv(state.drillMastered, state.drillUncertain, 8000),
     drillPart: validPart,
     drillFilter: safeFilter,
     drillStreak: Math.max(0, Math.min(10000, Math.trunc(Number(state.drillStreak) || 0))),
@@ -647,6 +692,42 @@ function lookupOptionsForMistake(m) {
   return [m.answer];
 }
 
+function lookupQuestionById(qid) {
+  const p1 = BANK.part1.find((x) => x.id === qid);
+  if (p1) {
+    const built = makeP1(p1);
+    return { questionId: qid, ...built, _options: built.options };
+  }
+  const p2 = BANK.part2.find((x) => x.id === qid);
+  if (p2) {
+    const built = makeP2(p2);
+    return { questionId: qid, ...built, _options: built.options };
+  }
+  const p3 = BANK.part3.find((x) => x.id === qid);
+  if (p3) {
+    const built = makeP3(p3);
+    return { questionId: qid, ...built, _options: built.options };
+  }
+  for (let pi = 0; pi < BANK.part4.length; pi++) {
+    const p = BANK.part4[pi];
+    const q = p.questions.find((x) => x.id === qid);
+    if (q) {
+      return {
+        questionId: qid,
+        id: qid,
+        part: 'p4',
+        passageIdx: pi,
+        meta: `Part IV · Passage ${pi + 1} (${q.type})`,
+        prompt: q.prompt,
+        answer: q.answer,
+        explain: q.explain,
+        _options: shuffle(q.options),
+      };
+    }
+  }
+  return null;
+}
+
 // ===================== CLOUD SYNC & STORAGE =====================
 function teardownListeners() {
   unsubProgress?.();
@@ -672,11 +753,13 @@ function attachUserListeners(user) {
   const prevUid = readLocalJson(LAST_UID_KEY, null);
   if (prevUid && prevUid !== uid) {
     state.drillMastered = {};
+    state.drillUncertain = {};
     state.drillStreak = 0;
     state.memo.mastered = {};
     state.memo.starred = {};
     state.memo.daily = { date: todayKey(), count: 0 };
     saveDrillMastered({}, false);
+    saveDrillUncertain({}, false);
     saveMemoMastered({}, false);
     saveMemoStarred({}, false);
     writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
@@ -770,7 +853,7 @@ function attachUserListeners(user) {
         return;
       }
       const d = snap.data();
-      const cloudDrill = csvToMap(d.drillMasteredCsv);
+      const { mastered: cloudDrill, uncertain: cloudUncertain } = decodeDrillSyncCsv(d.drillMasteredCsv);
       const cloudMemo = csvToMap(d.memoMasteredCsv);
       const cloudStar = csvToMap(d.memoStarredCsv);
       const t = todayKey();
@@ -779,6 +862,8 @@ function attachUserListeners(user) {
       if (!userSyncHydrated) {
         const localDrillCount = Object.keys(state.drillMastered).length;
         const mergedDrill = { ...cloudDrill, ...state.drillMastered };
+        const mergedUncertain = { ...cloudUncertain, ...state.drillUncertain };
+        Object.keys(mergedDrill).forEach((id) => { delete mergedUncertain[id]; });
         const mergedMemo = { ...cloudMemo, ...state.memo.mastered };
         const mergedStar = { ...cloudStar, ...state.memo.starred };
         const localDailyCount = state.memo.daily?.date === t ? Number(state.memo.daily.count || 0) : 0;
@@ -786,18 +871,21 @@ function attachUserListeners(user) {
 
         const localHasExtra =
           Object.keys(mergedDrill).length > Object.keys(cloudDrill).length ||
+          Object.keys(mergedUncertain).length > Object.keys(cloudUncertain).length ||
           Object.keys(mergedMemo).length > Object.keys(cloudMemo).length ||
           Object.keys(mergedStar).length > Object.keys(cloudStar).length ||
           mergedDailyCount > cloudDailyCount;
 
         const cloudAddedDrill = Object.keys(mergedDrill).length > localDrillCount;
         state.drillMastered = mergedDrill;
+        state.drillUncertain = mergedUncertain;
         state.memo.mastered = mergedMemo;
         state.memo.starred = mergedStar;
         state.memo.daily = { date: t, count: mergedDailyCount };
         state.memo.fcScopeKey = '';
 
         saveDrillMastered(mergedDrill, false);
+        saveDrillUncertain(mergedUncertain, false);
         saveMemoMastered(mergedMemo, false);
         saveMemoStarred(mergedStar, false);
         writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
@@ -826,6 +914,7 @@ function attachUserListeners(user) {
       } else {
         const prevDrillCount = Object.keys(state.drillMastered).length;
         state.drillMastered = cloudDrill;
+        state.drillUncertain = cloudUncertain;
         state.memo.mastered = cloudMemo;
         state.memo.starred = cloudStar;
         state.memo.daily = { date: t, count: cloudDailyCount };
@@ -833,6 +922,7 @@ function attachUserListeners(user) {
         state.memo.fcScopeKey = '';
 
         saveDrillMastered(cloudDrill, false);
+        saveDrillUncertain(cloudUncertain, false);
         saveMemoMastered(cloudMemo, false);
         saveMemoStarred(cloudStar, false);
         writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
@@ -1172,7 +1262,30 @@ function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
   state.drillSelected = null;
   state.drillShowHint = false;
   state.drillShowZh = false;
+  state.drillUsedHint = false;
+  state.drillRequeueCurrent = false;
+  state.drillLastOutcome = null;
+  state.drillLastResponseMs = 0;
+  state.drillQuestionShownAt = Date.now();
   saveDrillSession(syncToCloud);
+}
+
+function markQuestionUncertain(qid, requeueCurrent = false) {
+  if (!qid) return;
+  delete state.drillMastered[qid];
+  state.drillUncertain[qid] = true;
+  if (requeueCurrent) state.drillRequeueCurrent = true;
+  saveDrillMastered(state.drillMastered, false);
+  saveDrillUncertain(state.drillUncertain, true);
+}
+
+function markQuestionMastered(qid) {
+  if (!qid) return;
+  state.drillMastered[qid] = true;
+  delete state.drillUncertain[qid];
+  state.drillRequeueCurrent = false;
+  saveDrillMastered(state.drillMastered, false);
+  saveDrillUncertain(state.drillUncertain, true);
 }
 
 function advanceDrill(delta) {
@@ -1180,7 +1293,18 @@ function advanceDrill(delta) {
   const len = state.drillQueue.length;
   if (!len) return;
   const curIdx = ((state.drillIdx % len) + len) % len;
-  if (delta > 0 && state.drillUnseenFirst) {
+  if (delta > 0 && state.drillRequeueCurrent && len > 1) {
+    const [curItem] = state.drillQueue.splice(curIdx, 1);
+    const insertAt = Math.min(state.drillQueue.length, curIdx + 7);
+    state.drillQueue.splice(insertAt, 0, curItem);
+    const startIdx = curIdx % state.drillQueue.length;
+    if (state.drillUnseenFirst) {
+      const nextUnseen = findNextUnseenIdx(state.drillQueue, startIdx, true);
+      state.drillIdx = nextUnseen >= 0 ? nextUnseen : startIdx;
+    } else {
+      state.drillIdx = startIdx;
+    }
+  } else if (delta > 0 && state.drillUnseenFirst) {
     const nextUnseen = findNextUnseenIdx(state.drillQueue, curIdx, false);
     state.drillIdx = nextUnseen >= 0 ? nextUnseen : (curIdx + delta + len) % len;
   } else {
@@ -1189,6 +1313,11 @@ function advanceDrill(delta) {
   state.drillSelected = null;
   state.drillShowHint = false;
   state.drillShowZh = false;
+  state.drillUsedHint = false;
+  state.drillRequeueCurrent = false;
+  state.drillLastOutcome = null;
+  state.drillLastResponseMs = 0;
+  state.drillQuestionShownAt = Date.now();
   saveDrillSession();
   render();
 }
@@ -1199,13 +1328,33 @@ async function answerDrill(opt) {
   const q = state.drillQueue[state.drillIdx % state.drillQueue.length];
   state.drillSelected = opt;
   const ok = opt === q.answer;
+  const elapsedMs = Math.max(0, Date.now() - (state.drillQuestionShownAt || Date.now()));
+  state.drillLastResponseMs = elapsedMs;
+  const usedHint = !!(state.drillUsedHint || state.drillShowZh || state.drillShowHint);
+  const wasUncertain = !!state.drillUncertain[q.id];
+  const slowMs = q.part === 'p3' ? 18000 : 12000;
+  const hesitant = elapsedMs >= slowMs;
+
   state.drillStreak = ok ? state.drillStreak + 1 : 0;
   if (ok) {
-    state.drillMastered[q.id] = true;
-    saveDrillMastered(state.drillMastered);
+    if (usedHint) {
+      markQuestionUncertain(q.id, true);
+      state.drillLastOutcome = 'hint-uncertain';
+    } else {
+      markQuestionMastered(q.id);
+      state.drillLastOutcome = wasUncertain ? 'graduated' : 'mastered';
+    }
+  } else {
+    if (state.drillMastered[q.id]) {
+      delete state.drillMastered[q.id];
+      saveDrillMastered(state.drillMastered, true);
+    }
+    state.drillRequeueCurrent = true;
+    state.drillLastOutcome = 'wrong';
   }
   saveDrillSession();
-  state.drillAutoNextPending = ok && state.drillAutoNext;
+  const shouldAutoNext = ok && !usedHint && state.drillAutoNext;
+  state.drillAutoNextPending = shouldAutoNext;
   render();
 
   requestAnimationFrame(() => {
@@ -1217,14 +1366,15 @@ async function answerDrill(opt) {
     }
   });
 
-  if (ok && state.drillAutoNext) {
+  if (shouldAutoNext) {
     const expectedIdx = state.drillIdx;
+    const delayMs = hesitant ? 1800 : 1050;
     drillAutoNextTimer = setTimeout(() => {
       drillAutoNextTimer = null;
       if (state.mode === 'drill' && state.drillPart !== 'p4' && state.drillIdx === expectedIdx && state.drillSelected !== null) {
         advanceDrill(1);
       }
-    }, 900);
+    }, delayMs);
   }
 
   if (canPersistPersonalData()) {
@@ -1319,7 +1469,8 @@ async function submitMock() {
   const deltas = { p1Correct: 0, p1Total: 0, p2Correct: 0, p2Total: 0, p3Correct: 0, p3Total: 0, p4Correct: 0, p4Total: 0 };
   const wrongList = [];
 
-  let newMastered = false;
+  let newDrillState = false;
+  let flaggedRightCount = 0;
   state.mock.questions.forEach((q, i) => {
     const ok = state.mock.answers[i] === q.answer;
     deltas[`${q.part}Total`] += 1;
@@ -1330,15 +1481,24 @@ async function submitMock() {
       if (q.sec === 2) s2 += q.pts;
       if (q.sec === 3) s3 += q.pts;
       if (q.sec === 4) s4 += q.pts;
-      if (!state.drillMastered[q.id]) {
+      if (state.mock.flags[i]) {
+        flaggedRightCount += 1;
+        delete state.drillMastered[q.id];
+        state.drillUncertain[q.id] = true;
+        newDrillState = true;
+      } else if (!state.drillMastered[q.id] || state.drillUncertain[q.id]) {
         state.drillMastered[q.id] = true;
-        newMastered = true;
+        delete state.drillUncertain[q.id];
+        newDrillState = true;
       }
     } else {
       wrongList.push(q);
     }
   });
-  if (newMastered) saveDrillMastered(state.drillMastered);
+  if (newDrillState) {
+    saveDrillMastered(state.drillMastered, false);
+    saveDrillUncertain(state.drillUncertain, true);
+  }
 
   const elapsed = 65 * 60 - state.mock.secsLeft;
   const ms = state.mock.maxScores;
@@ -1353,6 +1513,7 @@ async function submitMock() {
     elapsed,
     deltas,
     wrongList,
+    flaggedRightCount,
   };
   render();
 
@@ -1422,7 +1583,7 @@ function renderHeader() {
           <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill">专项刷题</button>
           <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分模考</button>
           <button class="tab-btn ${state.mode === 'memo' ? 'active' : ''}" data-mode="memo">直接开背 (${memoMasteredCount()}/${MEMO_TOTAL})</button>
-          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题本 (${mCnt})</button>
+          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题本 (${mCnt}${Object.keys(state.drillUncertain || {}).filter((k) => state.drillUncertain[k] && !state.drillMastered[k]).length ? `+${Object.keys(state.drillUncertain || {}).filter((k) => state.drillUncertain[k] && !state.drillMastered[k]).length}🎲` : ''})</button>
           <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">智能分析</button>
         </nav>
         <div class="kpi-strip mobile-hide">
@@ -1467,10 +1628,14 @@ function renderDrill() {
         const ok = chosen === q.answer;
         const saved = !!state.mistakes[q.id];
         const zhOpen = !!state.readingRevealedZh[q.id];
+        const isUncertainQ = !!state.drillUncertain[q.id] && !state.drillMastered[q.id];
         return `
           <div class="subcard stack">
             <div class="row-between">
-              <span class="badge">Q${qi + 1} · ${esc(q.type)} (2分)</span>
+              <div class="row-gap">
+                <span class="badge">Q${qi + 1} · ${esc(q.type)} (2分)</span>
+                ${isUncertainQ ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">🎲 待巩固</span>' : ''}
+              </div>
               <div class="row-gap">
                 <button class="btn btn-sm" data-rspeak="${q.id}" title="朗读题干">🔊</button>
                 <button class="btn btn-sm" data-hl-para="${q.evidence_para}">定位证据段 [${q.evidence_para + 1}]</button>
@@ -1501,9 +1666,15 @@ function renderDrill() {
                 ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
                      <strong>${ok ? '✓ 正确 (+2分)' : '✗ 错误'}</strong>：${esc(q.explain)}
                      ${
-                       !ok && isCloudEnabled && !state.user
+                       ok
+                         ? `<div class="row-gap" style="margin-top:8px;">
+                              <button class="btn btn-sm ${isUncertainQ ? '' : 'btn-warn'}" data-rq-uncertain="${q.id}">
+                                ${isUncertainQ ? '✓ 已标待巩固（点此改回已稳会）' : '🎲 蒙对的 · 标为待巩固'}
+                              </button>
+                            </div>`
+                         : isCloudEnabled && !state.user
                          ? `<div style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-save-rq="${q.id}">登录并收藏本题到错题本</button></div>`
-                         : !ok && saved
+                         : saved
                          ? `<div class="muted" style="margin-top:4px;">${isCloudEnabled ? '已自动同步至云端错题本' : '已自动收录至本地错题本'}</div>`
                          : ''
                      }
@@ -1547,16 +1718,58 @@ function renderDrill() {
   const ok = state.drillSelected === q.answer;
   const isSavedMistake = !!state.mistakes[q.id];
   const masteredInQueue = state.drillQueue.reduce((acc, it) => acc + (state.drillMastered[it.id] ? 1 : 0), 0);
+  const uncertainInQueue = state.drillQueue.reduce(
+    (acc, it) => acc + (state.drillUncertain[it.id] && !state.drillMastered[it.id] ? 1 : 0),
+    0
+  );
   const remainingUnseen = state.drillQueue.length - masteredInQueue;
   const allMastered = remainingUnseen === 0 && state.drillQueue.length > 0;
   const isMasteredQ = !!state.drillMastered[q.id];
+  const isUncertainQ = !!state.drillUncertain[q.id] && !isMasteredQ;
   const masteredPct = state.drillQueue.length ? Math.round((masteredInQueue / state.drillQueue.length) * 100) : 0;
+  const elapsedSec = Math.round((state.drillLastResponseMs || 0) / 1000);
+  const slowSecThreshold = q.part === 'p3' ? 18 : 12;
+  const wasHesitant = done && ok && elapsedSec >= slowSecThreshold && state.drillLastOutcome !== 'hint-uncertain';
+
+  let okActionsHtml = '';
+  if (done && ok) {
+    if (state.drillLastOutcome === 'hint-uncertain') {
+      okActionsHtml = `
+        <div class="row-between" style="margin-top:8px;gap:8px;">
+          <span style="font-size:12px;color:var(--warning);font-weight:600;">🎲 看过提示答对 → 已自动标为不稳，7 题后裸考复测</span>
+          <button class="btn btn-sm" data-action="drill-confirm-mastered">其实已稳会</button>
+        </div>`;
+    } else if (state.drillLastOutcome === 'manual-uncertain') {
+      okActionsHtml = `
+        <div class="row-between" style="margin-top:8px;gap:8px;">
+          <span style="font-size:12px;color:var(--warning);font-weight:600;">🎲 已标为「蒙对/不稳」→ 将在 7 题后自动回炉复测</span>
+          <button class="btn btn-sm" data-action="drill-confirm-mastered">撤销（我稳会）</button>
+        </div>`;
+    } else {
+      okActionsHtml = `
+        ${
+          state.drillLastOutcome === 'graduated'
+            ? `<div style="margin-top:5px;font-size:12.5px;color:var(--success);font-weight:700;">🎯 裸考复测通过！已从「待巩固」正式毕业</div>`
+            : ''
+        }
+        <div class="row-between" style="margin-top:8px;gap:8px;">
+          ${
+            wasHesitant
+              ? `<span style="font-size:12px;color:var(--warning);font-weight:600;">⏱ 耗时 ${elapsedSec}s，有点犹豫？</span>`
+              : state.drillAutoNextPending
+              ? `<span class="muted" style="font-size:12px;">⚡ 即将自动下一题（点此停留）</span>`
+              : `<span class="muted" style="font-size:12px;">不确定是否真会？可一键回炉</span>`
+          }
+          <button class="btn btn-sm btn-warn" data-action="drill-mark-uncertain">🎲 蒙对的 · 7题后复测</button>
+        </div>`;
+    }
+  }
 
   return `
     <section class="card stack-lg one-screen-card">
       <div class="scroll-row">${partBtns}</div>
 
-      <div class="drill-progress-bar" title="本组已答对 ${masteredInQueue}/${state.drillQueue.length} 题，还剩 ${remainingUnseen} 题未掌握">
+      <div class="drill-progress-bar" title="本组真掌握 ${masteredInQueue}/${state.drillQueue.length} 题${uncertainInQueue ? `，不稳待复测 ${uncertainInQueue} 题` : ''}，还剩 ${remainingUnseen} 题未掌握">
         <div class="drill-progress-fill" style="width:${masteredPct}%"></div>
       </div>
 
@@ -1568,7 +1781,8 @@ function renderDrill() {
         </div>
         <div class="row-gap muted mono" style="flex-wrap:nowrap;">
           <span>${(state.drillIdx % state.drillQueue.length) + 1}/${state.drillQueue.length}</span>
-          <span title="本组已答对题数" style="color:var(--success);font-weight:700;">✓${masteredInQueue}</span>
+          <span title="本组真掌握题数" style="color:var(--success);font-weight:700;">✓${masteredInQueue}</span>
+          ${uncertainInQueue ? `<span title="蒙对/看提示待复测题数" style="color:var(--warning);font-weight:700;">🎲${uncertainInQueue}</span>` : ''}
           <span title="当前连对">🔥${state.drillStreak}</span>
         </div>
       </div>
@@ -1581,12 +1795,15 @@ function renderDrill() {
               ${
                 allMastered
                   ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">🎉 已通关·复刷</span>'
+                  : isUncertainQ && !done
+                  ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">🎲 待巩固复测</span>'
                   : isMasteredQ && !done
                   ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">✓ 已掌握</span>'
                   : ''
               }
             </div>
             <div class="row-gap">
+              ${isMasteredQ && !done ? '<button class="btn btn-sm" data-action="drill-mark-uncertain" title="撤销掌握并加入待巩固">🎲 标为不稳</button>' : ''}
               <button class="btn btn-sm" data-action="drill-speak" title="朗读英文（快捷键 R）">🔊</button>
               ${q.clue ? `<button class="btn btn-sm ${state.drillShowHint ? 'btn-soft' : ''}" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
             </div>
@@ -1594,7 +1811,7 @@ function renderDrill() {
           <div class="muted mobile-hide">${esc(q.instruction)}</div>
           <div class="${!done && q.promptZh ? `prompt-tappable ${state.drillShowZh ? 'hint-open' : ''}` : ''}" ${!done && q.promptZh ? 'data-action="toggle-drill-zh" role="button" tabindex="0"' : ''}>
             <div class="prompt-text">${esc(q.prompt)}</div>
-            ${!done && q.promptZh ? `<div class="prompt-hint-cue">${state.drillShowZh ? '💡 点题干收起中文提示' : '💡 想不出来？点一下题干看中文提示'}</div>` : ''}
+            ${!done && q.promptZh ? `<div class="prompt-hint-cue">${state.drillShowZh ? '💡 点题干收起中文提示（看提示答对将自动标为待巩固）' : '💡 想不出来？点一下题干看中文提示'}</div>` : ''}
           </div>
           ${done ? renderPromptZh(q.promptZh, false) : state.drillShowZh ? renderPromptZh(q.promptZh, true) : ''}
           ${q.clue && state.drillShowHint ? `<div class="muted">语境提示：<strong>${esc(q.clue)}</strong></div>` : ''}
@@ -1620,15 +1837,15 @@ function renderDrill() {
           done
             ? `<div class="feedback ${ok ? 'ok' : 'bad'}" data-action="pause-autonext">
                  <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
-                 ${ok && state.drillAutoNextPending ? `<div class="muted" style="margin-top:4px;">⚡ 即将自动下一题（点此停留）</div>` : ''}
+                 ${okActionsHtml}
                  ${
                    !ok
                      ? canPersistPersonalData()
                        ? `<div class="muted" style="margin-top:6px;">${
                            isSavedMistake
                              ? isCloudEnabled
-                               ? '✓ 已自动收录至你的云端错题本'
-                               : '✓ 已自动收录至本地错题本'
+                               ? '✓ 已自动收录至你的云端错题本（7 题后再次回炉）'
+                               : '✓ 已自动收录至本地错题本（7 题后再次回炉）'
                              : '正在保存错题…'
                          }</div>`
                        : `<div style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-action="save-current-mistake">使用 Google 登录并收藏到错题本</button></div>`
@@ -1680,6 +1897,14 @@ function renderMock() {
            <div class="kpi-box"><div class="kpi-lbl">Part III</div><div class="kpi-val">${m.result.s3}/${ms.s3}</div></div>
            <div class="kpi-box"><div class="kpi-lbl">Part IV</div><div class="kpi-val">${m.result.s4}/${ms.s4}</div></div>
          </div>
+         ${
+           m.result.flaggedRightCount > 0
+             ? `<div class="alert-banner">
+                  <span>🎲 其中 <strong>${m.result.flaggedRightCount}</strong> 题你打了 ⚑ 标记但蒙对了，已自动收入「待巩固」防考场漏网。</span>
+                  <button class="btn btn-sm btn-warn" data-action="uncertain-start">去裸考复测 →</button>
+                </div>`
+             : ''
+         }
        </div>`
     : '';
 
@@ -1812,19 +2037,8 @@ function renderMock() {
 }
 
 function renderMistakes() {
-  if (isCloudEnabled && !state.user) {
-    return `
-      <section class="card stack-lg" style="text-align:center;padding:28px 18px;">
-        <h2 style="margin:0;font-size:17px;">登录同步你的专属错题急救本</h2>
-        <p class="muted" style="max-width:440px;margin:0 auto;">使用 Google 账号登录后，你在手机与电脑上做错的所有题目都会自动收录，重刷答对自动移出。</p>
-        <div>
-          <button class="btn btn-primary" data-action="signin">使用 Google 账号登录</button>
-        </div>
-      </section>
-    `;
-  }
+  const uncertainList = getUncertainItemsList();
 
-  const list = Object.values(state.mistakes);
   if (state.mistakeDrill.active && state.mistakeDrill.queue.length) {
     const md = state.mistakeDrill;
     if (md.idx >= md.queue.length) {
@@ -1834,11 +2048,29 @@ function renderMistakes() {
     const item = md.queue[md.idx];
     const done = md.selected !== null;
     const ok = md.selected === item.answer;
+    const isUncertainMode = md.mode === 'uncertain';
     const itemZh = lookupPromptZh(item.questionId);
+    const markedUncertain = !!state.drillUncertain[item.questionId];
+
+    let fbHeadline = '';
+    if (done) {
+      if (isUncertainMode) {
+        if (ok && !md.usedHint) fbHeadline = '🎯 裸考复测通过！已正式掌握并毕业';
+        else if (ok && md.usedHint) fbHeadline = '🎲 答对了，但看了中文提示 → 保留在「待巩固」，下次不看提示答对即可毕业';
+        else fbHeadline = '✗ 复测失手（保留在「待巩固」并收录错题本）';
+      } else {
+        if (ok && !md.usedHint) fbHeadline = '✓ 答对已毕业（已从错题本移除）！';
+        else if (ok && md.usedHint) fbHeadline = '✓ 已移出错题本，但本题看了提示 → 已转入「🎲 待巩固」裸考复测';
+        else fbHeadline = '✗ 仍需巩固（继续保留）';
+      }
+    }
+
     return `
       <section class="card stack-lg one-screen-card">
         <div class="row-between">
-          <span class="badge">错题重刷 ${md.idx + 1}/${md.queue.length} · ${esc(item.meta)}</span>
+          <span class="badge" style="${isUncertainMode ? 'background:var(--warning-soft);color:var(--warning);' : ''}">
+            ${isUncertainMode ? '🎲 裸考复测' : '错题重刷'} ${md.idx + 1}/${md.queue.length} · ${esc(item.meta)}
+          </span>
           <div class="row-gap">
             <button class="btn btn-sm" data-action="md-speak" title="朗读英文">🔊</button>
             <button class="btn btn-sm" data-action="md-exit">返回列表</button>
@@ -1849,7 +2081,7 @@ function renderMistakes() {
           <div class="subcard stack">
             <div class="${!done && itemZh ? `prompt-tappable ${md.showZh ? 'hint-open' : ''}` : ''}" ${!done && itemZh ? 'data-action="toggle-md-zh" role="button" tabindex="0"' : ''}>
               <div class="prompt-text">${esc(item.prompt)}</div>
-              ${!done && itemZh ? `<div class="prompt-hint-cue">${md.showZh ? '💡 点题干收起中文提示' : '💡 想不出来？点一下题干看中文提示'}</div>` : ''}
+              ${!done && itemZh ? `<div class="prompt-hint-cue">${md.showZh ? '💡 点题干收起中文提示（已记为看提示）' : '💡 尽量不看提示独立作答 · 实在想不出点此看提示'}</div>` : ''}
             </div>
             ${done ? renderPromptZh(itemZh, false) : md.showZh ? renderPromptZh(itemZh, true) : ''}
           </div>
@@ -1873,26 +2105,84 @@ function renderMistakes() {
           ${
             done
               ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
-                   <strong>${ok ? '✓ 答对已毕业（已从错题本移除）！' : '✗ 仍需巩固（继续保留）'}</strong> ${esc(item.explain)}
+                   <strong>${fbHeadline}</strong> ${esc(item.explain)}
+                   ${
+                     ok && !md.usedHint && !markedUncertain
+                       ? `<div class="row-gap" style="margin-top:8px;">
+                            <button class="btn btn-sm btn-warn" data-action="md-mark-uncertain">🎲 还是蒙对的 · 留在待巩固</button>
+                          </div>`
+                       : ok && !md.usedHint && markedUncertain
+                       ? `<div class="muted" style="margin-top:6px;color:var(--warning);font-weight:600;">✓ 已留在「🎲 待巩固」列表，下次继续复测</div>`
+                       : ''
+                   }
                  </div>`
               : ''
           }
         </div>
 
         <div class="row-between one-screen-footer">
-          <button class="btn" data-action="md-exit">退出重刷</button>
-          <button class="btn btn-primary" style="flex:1;max-width:220px;" data-action="md-next">下一道错题 →</button>
+          <button class="btn" data-action="md-exit">退出</button>
+          <button class="btn btn-primary" style="flex:1;max-width:220px;" data-action="md-next">${isUncertainMode ? '下一道复测 →' : '下一道错题 →'}</button>
         </div>
       </section>
     `;
   }
 
+  const uncertainPanelHtml = uncertainList.length
+    ? `<section class="card stack-lg" style="border-color:var(--warning);">
+         <div class="row-between">
+           <div>
+             <h2 style="margin:0;font-size:16px;">🎲 蒙对 / 看提示 · 待裸考复测（共 ${uncertainList.length} 题）</h2>
+             <div class="muted">不看任何提示独立答对 1 次即自动毕业，防止考场遇到「虚假掌握」丢分</div>
+           </div>
+           <button class="btn btn-warn btn-sm" data-action="uncertain-start">🎲 开始裸考复测</button>
+         </div>
+         <div class="stack">
+           ${uncertainList
+             .slice(0, 30)
+             .map(
+               (u) => `
+             <div class="subcard stack">
+               <div class="row-between">
+                 <span class="badge" style="background:var(--warning-soft);color:var(--warning);">${esc(u.meta)}</span>
+                 <div class="row-gap">
+                   <button class="btn btn-sm" data-mspeak="${esc(u.questionId)}" title="朗读英文">🔊</button>
+                   ${u.part === 'p4' ? `<button class="btn btn-sm btn-soft" data-uncertain-p4="${u.passageIdx || 0}">去原文重做</button>` : ''}
+                   <button class="btn btn-sm" data-uncertain-pass="${esc(u.questionId)}" title="确认已经牢牢掌握">已稳会</button>
+                 </div>
+               </div>
+               <div style="font-weight:600;font-size:14.5px;">${esc(u.prompt)}</div>
+               <div class="muted"><strong>正解：${esc(u.answer)}</strong></div>
+             </div>`
+             )
+             .join('')}
+           ${uncertainList.length > 30 ? `<div class="muted" style="text-align:center;">其余 ${uncertainList.length - 30} 题点击上方「🎲 开始裸考复测」一并巩固</div>` : ''}
+         </div>
+       </section>`
+    : '';
+
+  if (isCloudEnabled && !state.user) {
+    return `
+      ${uncertainPanelHtml}
+      <section class="card stack-lg" style="text-align:center;padding:28px 18px;">
+        <h2 style="margin:0;font-size:17px;">登录同步你的专属错题急救本</h2>
+        <p class="muted" style="max-width:440px;margin:0 auto;">使用 Google 账号登录后，你在手机与电脑上做错的题和「🎲 蒙对不稳题」都会跨设备自动同步。</p>
+        <div>
+          <button class="btn btn-primary" data-action="signin">使用 Google 账号登录</button>
+        </div>
+      </section>
+    `;
+  }
+
+  const list = Object.values(state.mistakes);
+
   return `
+    ${uncertainPanelHtml}
     <section class="card stack-lg">
       <div class="row-between">
         <div>
           <h2 style="margin:0;font-size:16px;">${isCloudEnabled ? '云端错题急救本' : '本地错题急救本'}（共 ${list.length} 题）</h2>
-          <div class="muted">在「开始错题重刷」中答对 1 次即可自动移出</div>
+          <div class="muted">在「开始错题重刷」中不看提示答对 1 次即可彻底掌握并移出</div>
         </div>
         <button class="btn btn-primary btn-sm" data-action="md-start" ${list.length ? '' : 'disabled'}>开始错题重刷</button>
       </div>
@@ -1923,8 +2213,48 @@ function renderMistakes() {
   `;
 }
 
+function getUncertainItemsList() {
+  return Object.keys(state.drillUncertain || {})
+    .filter((id) => state.drillUncertain[id] && !state.drillMastered[id])
+    .map((id) => lookupQuestionById(id))
+    .filter(Boolean);
+}
+
+function startUncertainRetest() {
+  const items = getUncertainItemsList();
+  if (!items.length) {
+    state.mode = 'mistakes';
+    render();
+    return;
+  }
+  const nonReading = items.filter((x) => x.part !== 'p4');
+  if (!nonReading.length && items[0].part === 'p4') {
+    state.mode = 'drill';
+    state.drillPart = 'p4';
+    state.readingIdx = items[0].passageIdx || 0;
+    state.readingEvidencePara = -1;
+    state.readingShowPassageMobile = true;
+    render();
+    return;
+  }
+  state.mode = 'mistakes';
+  state.mistakeDrill = {
+    active: true,
+    mode: 'uncertain',
+    queue: shuffle(nonReading),
+    idx: 0,
+    selected: null,
+    showZh: false,
+    usedHint: false,
+  };
+  render();
+}
+
 function buildProficiencyPayload() {
   const drillMasteredIds = Object.keys(state.drillMastered || {}).filter((k) => state.drillMastered[k]);
+  const drillUncertainIds = Object.keys(state.drillUncertain || {}).filter(
+    (k) => state.drillUncertain[k] && !state.drillMastered[k]
+  );
   const memoMasteredIds = Object.keys(state.memo.mastered || {}).filter((k) => state.memo.mastered[k]);
   const memoStarredIds = Object.keys(state.memo.starred || {}).filter((k) => state.memo.starred[k]);
   const mistakes = Object.values(state.mistakes || {}).map((m) => ({
@@ -1950,7 +2280,7 @@ function buildProficiencyPayload() {
   const signature = [
     p.p1Correct, p.p1Total, p.p2Correct, p.p2Total,
     p.p3Correct, p.p3Total, p.p4Correct, p.p4Total,
-    drillMasteredIds.length, memoMasteredIds.length, memoStarredIds.length,
+    drillMasteredIds.length, drillUncertainIds.length, memoMasteredIds.length, memoStarredIds.length,
     mistakes.length, mistakes.reduce((a, m) => a + (m.wrongCount || 1), 0),
     examAttempts.length, memoDailyCount,
   ].join('|');
@@ -1960,6 +2290,7 @@ function buildProficiencyPayload() {
     payload: {
       progress: state.progress,
       drillMasteredIds,
+      drillUncertainIds,
       memoMasteredIds,
       memoStarredIds,
       mistakes,
@@ -2029,6 +2360,8 @@ function executeSmartAction(act) {
     state.mode = 'mock';
     if (!state.mock.questions.length) initMockExam();
     else render();
+  } else if (act.type === 'uncertain-retest') {
+    startUncertainRetest();
   } else if (act.type === 'mistake-hardest') {
     const list = Object.values(state.mistakes);
     state.mode = 'mistakes';
@@ -2040,7 +2373,7 @@ function executeSmartAction(act) {
           ...m,
           _options: lookupOptionsForMistake(m),
         }));
-      state.mistakeDrill = { active: true, queue, idx: 0, selected: null, showZh: false };
+      state.mistakeDrill = { active: true, mode: 'mistakes', queue, idx: 0, selected: null, showZh: false, usedHint: false };
     }
     render();
   }
@@ -2100,7 +2433,7 @@ function renderStats() {
         pt.kind === 'objective'
           ? `掌握 ${pt.mastered}/${pt.total} (${pt.coveragePct}%) · 正确率 ${pt.answered ? `${pt.accPct}%` : '--'}${
               pt.mistakeCount ? ` · 错 ${pt.mistakeCount}` : ''
-            }`
+            }${pt.uncertainCount ? ` · 不稳 ${pt.uncertainCount}` : ''}`
           : `背诵清单 ${pt.mastered}/${pt.total} (${pt.coveragePct}%)`;
       return `
         <div class="subcard stack">
@@ -2140,7 +2473,13 @@ function renderStats() {
         <div class="unit-tile-name">${esc(u.label)}</div>
         <div class="unit-tile-meta">
           <span class="mono">${u.mastered}/${u.total}</span>
-          <span>${u.mistakeCount ? `<strong style="color:var(--error);">错 ${u.mistakeCount}</strong>` : esc(u.tier.label)}</span>
+          <span>${
+            u.mistakeCount
+              ? `<strong style="color:var(--error);">错 ${u.mistakeCount}</strong>${u.uncertainCount ? ` · <strong style="color:var(--warning);">不稳 ${u.uncertainCount}</strong>` : ''}`
+              : u.uncertainCount
+              ? `<strong style="color:var(--warning);">不稳 ${u.uncertainCount}</strong>`
+              : esc(u.tier.label)
+          }</span>
         </div>
       </button>`
     )
@@ -2211,7 +2550,7 @@ function renderStats() {
       <div class="row-between">
         <div>
           <h2 style="margin:0;font-size:16px;">后台智能熟练度分析</h2>
-          <div class="muted">综合覆盖率、贝叶斯平滑正确率、错题重复度与全卷 100 分权重实时诊断</div>
+          <div class="muted">综合真掌握覆盖率、平滑正确率、蒙对不稳题与错题重复度实时诊断</div>
         </div>
         <div class="row-gap">
           <span class="badge ${report.engine === 'server' ? '' : 'badge-muted'}">${engineLabel}</span>
@@ -2257,14 +2596,14 @@ function renderStats() {
             <div class="prof-metric-sub">含 Part V/VI 背诵</div>
           </div>
           <div class="prof-metric">
-            <div class="prof-metric-lbl">刷题掌握覆盖</div>
+            <div class="prof-metric-lbl">真掌握覆盖</div>
             <div class="prof-metric-val">${t.objMastered}<span class="muted" style="font-size:12px;">/${t.objTotal}</span></div>
-            <div class="prof-metric-sub">覆盖率 ${t.objCoveragePct}%</div>
+            <div class="prof-metric-sub">覆盖 ${t.objCoveragePct}%${t.uncertainCount ? ` · <strong style="color:var(--warning);">不稳 ${t.uncertainCount}</strong>` : ''}</div>
           </div>
           <div class="prof-metric">
             <div class="prof-metric-lbl">开背清单 / 错题</div>
             <div class="prof-metric-val">${t.memoMastered}<span class="muted" style="font-size:12px;">/${t.memoTotal}</span></div>
-            <div class="prof-metric-sub">待清错题 <strong style="color:${t.unresolvedMistakes ? 'var(--error)' : 'var(--success)'};">${t.unresolvedMistakes}</strong></div>
+            <div class="prof-metric-sub">错题 <strong style="color:${t.unresolvedMistakes ? 'var(--error)' : 'var(--success)'};">${t.unresolvedMistakes}</strong>${t.uncertainCount ? ` · 蒙对 <strong style="color:var(--warning);">${t.uncertainCount}</strong>` : ''}</div>
           </div>
         </div>
       </div>
@@ -3215,10 +3554,12 @@ function bindEvents() {
   });
   document.querySelector('[data-action="toggle-hint"]')?.addEventListener('click', () => {
     state.drillShowHint = !state.drillShowHint;
+    if (state.drillShowHint) state.drillUsedHint = true;
     render();
   });
   document.querySelector('[data-action="toggle-drill-zh"]')?.addEventListener('click', () => {
     state.drillShowZh = !state.drillShowZh;
+    if (state.drillShowZh) state.drillUsedHint = true;
     render();
   });
   document.querySelector('[data-action="drill-speak"]')?.addEventListener('click', (e) => {
@@ -3231,6 +3572,24 @@ function bindEvents() {
       cancelDrillAutoNext();
       render();
     }
+  });
+  document.querySelector('[data-action="drill-mark-uncertain"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cancelDrillAutoNext();
+    const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
+    if (!q) return;
+    markQuestionUncertain(q.id, state.drillSelected !== null);
+    if (state.drillSelected !== null) state.drillLastOutcome = 'manual-uncertain';
+    render();
+  });
+  document.querySelector('[data-action="drill-confirm-mastered"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cancelDrillAutoNext();
+    const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
+    if (!q) return;
+    markQuestionMastered(q.id);
+    if (state.drillSelected !== null) state.drillLastOutcome = 'mastered';
+    render();
   });
   document.querySelector('[data-action="drill-next"]')?.addEventListener('click', () => {
     advanceDrill(1);
@@ -3315,9 +3674,10 @@ function bindEvents() {
       if (!qObj) return;
       state.readingAnswers[qid] = val;
       const ok = val === qObj.answer;
-      if (ok && !state.drillMastered[qid]) {
-        state.drillMastered[qid] = true;
-        saveDrillMastered(state.drillMastered);
+      if (ok) {
+        const usedReadingHint = !!(state.readingRevealedZh[qid] || state.readingShowZh);
+        if (usedReadingHint) markQuestionUncertain(qid, false);
+        else markQuestionMastered(qid);
       }
       render();
       if (canPersistPersonalData()) {
@@ -3336,6 +3696,15 @@ function bindEvents() {
           );
         }
       }
+    });
+  });
+  document.querySelectorAll('[data-rq-uncertain]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const qid = el.dataset.rqUncertain;
+      if (state.drillUncertain[qid]) markQuestionMastered(qid);
+      else markQuestionUncertain(qid, false);
+      render();
     });
   });
   document.querySelectorAll('[data-save-rq]').forEach((el) => {
@@ -3423,23 +3792,42 @@ function bindEvents() {
     if (state.mock.result) saveExamAttemptDoc(state.mock.result, state.mock.result.wrongList);
   });
 
-  // Mistake notebook controls
+  // Mistake notebook & uncertain retest controls
   document.querySelectorAll('[data-del-mistake]').forEach((el) => {
     el.addEventListener('click', () => removeMistakeDoc(el.dataset.delMistake));
   });
   document.querySelectorAll('[data-mspeak]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const m = state.mistakes[el.dataset.mspeak];
+      const m = state.mistakes[el.dataset.mspeak] || lookupQuestionById(el.dataset.mspeak);
       if (m) speakEnglish(getQuestionSpeechText(m, true));
     });
+  });
+  document.querySelectorAll('[data-uncertain-pass]').forEach((el) => {
+    el.addEventListener('click', () => {
+      markQuestionMastered(el.dataset.uncertainPass);
+      render();
+    });
+  });
+  document.querySelectorAll('[data-uncertain-p4]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mode = 'drill';
+      state.drillPart = 'p4';
+      state.readingIdx = Number(el.dataset.uncertainP4) || 0;
+      state.readingEvidencePara = -1;
+      state.readingShowPassageMobile = true;
+      render();
+    });
+  });
+  document.querySelector('[data-action="uncertain-start"]')?.addEventListener('click', () => {
+    startUncertainRetest();
   });
   document.querySelector('[data-action="md-start"]')?.addEventListener('click', () => {
     const queue = shuffle(Object.values(state.mistakes)).map((m) => ({
       ...m,
       _options: lookupOptionsForMistake(m),
     }));
-    state.mistakeDrill = { active: true, queue, idx: 0, selected: null, showZh: false };
+    state.mistakeDrill = { active: true, mode: 'mistakes', queue, idx: 0, selected: null, showZh: false, usedHint: false };
     render();
   });
   document.querySelectorAll('[data-action="md-exit"]').forEach((el) => {
@@ -3450,12 +3838,19 @@ function bindEvents() {
   });
   document.querySelector('[data-action="toggle-md-zh"]')?.addEventListener('click', () => {
     state.mistakeDrill.showZh = !state.mistakeDrill.showZh;
+    if (state.mistakeDrill.showZh) state.mistakeDrill.usedHint = true;
     render();
   });
   document.querySelector('[data-action="md-speak"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const item = state.mistakeDrill.queue[state.mistakeDrill.idx];
     if (item) speakEnglish(getQuestionSpeechText(item, state.mistakeDrill.selected !== null));
+  });
+  document.querySelector('[data-action="md-mark-uncertain"]')?.addEventListener('click', () => {
+    const item = state.mistakeDrill.queue[state.mistakeDrill.idx];
+    if (!item) return;
+    markQuestionUncertain(item.questionId, false);
+    render();
   });
   document.querySelectorAll('[data-mdopt]').forEach((el) => {
     el.addEventListener('click', async () => {
@@ -3464,6 +3859,16 @@ function bindEvents() {
       const item = md.queue[md.idx];
       md.selected = el.dataset.mdopt;
       const ok = md.selected === item.answer;
+      if (md.mode === 'uncertain') {
+        if (ok && !md.usedHint) {
+          markQuestionMastered(item.questionId);
+        } else if (!ok) {
+          markQuestionUncertain(item.questionId, false);
+        }
+      } else if (ok) {
+        if (md.usedHint) markQuestionUncertain(item.questionId, false);
+        else markQuestionMastered(item.questionId);
+      }
       render();
       requestAnimationFrame(() => {
         const fb = document.querySelector('.one-screen-body .feedback');
@@ -3471,13 +3876,18 @@ function bindEvents() {
           try { fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch {}
         }
       });
-      if (ok) await removeMistakeDoc(item.questionId);
+      if (md.mode === 'mistakes' && ok) {
+        await removeMistakeDoc(item.questionId);
+      } else if (md.mode === 'uncertain' && !ok && canPersistPersonalData()) {
+        await saveMistakeDoc({ id: item.questionId, ...item }, false);
+      }
     });
   });
   document.querySelector('[data-action="md-next"]')?.addEventListener('click', () => {
     state.mistakeDrill.idx += 1;
     state.mistakeDrill.selected = null;
     state.mistakeDrill.showZh = false;
+    state.mistakeDrill.usedHint = false;
     render();
   });
 
@@ -3676,10 +4086,13 @@ document.addEventListener('keydown', (e) => {
   const idxMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
   if (k === 'h' && state.drillSelected === null) {
     state.drillShowZh = !state.drillShowZh;
+    if (state.drillShowZh) state.drillUsedHint = true;
     render();
   } else if (k === 'r') {
     const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
     speakEnglish(getQuestionSpeechText(q, state.drillSelected !== null));
+  } else if (k === 'u' && state.drillSelected !== null) {
+    document.querySelector('[data-action="drill-mark-uncertain"]')?.click();
   } else if (k in idxMap && state.drillSelected === null) {
     document.querySelector(`[data-didx="${idxMap[k]}"]`)?.click();
   } else if ((k === 'enter' || k === 'arrowright') && state.drillSelected !== null) {

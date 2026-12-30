@@ -46,6 +46,7 @@ app.post('/api/proficiency/analyze', (req, res) => {
   const safeInput = {
     progress: body.progress && typeof body.progress === 'object' ? body.progress : {},
     drillMasteredIds: Array.isArray(body.drillMasteredIds) ? body.drillMasteredIds.slice(0, 2000) : [],
+    drillUncertainIds: Array.isArray(body.drillUncertainIds) ? body.drillUncertainIds.slice(0, 2000) : [],
     memoMasteredIds: Array.isArray(body.memoMasteredIds) ? body.memoMasteredIds.slice(0, 2000) : [],
     memoStarredIds: Array.isArray(body.memoStarredIds) ? body.memoStarredIds.slice(0, 2000) : [],
     mistakes: Array.isArray(body.mistakes) ? body.mistakes.slice(0, 1000) : [],
