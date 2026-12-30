@@ -1328,12 +1328,12 @@ function renderHeader() {
     <header class="card stack">
       <div class="row-between header-top">
         <div style="min-width:0;flex:1;">
-          <div class="row-gap mobile-hide" style="margin-bottom:4px;">
+          <div class="row-gap mobile-hide compact-hide" style="margin-bottom:4px;">
             <span class="badge">前 70% 客观单选 + 100% 全卷背诵</span>
             <span class="badge badge-muted">${TOTAL_COUNT} 题刷题 · ${MEMO_TOTAL} 条开背清单</span>
           </div>
           <h1 class="title">学术英语 · Part I–VI 冲刺</h1>
-          <p class="subtitle mobile-hide">I 释义(15%) · II 非同义(10%) · III 搭配(15%) · IV 阅读(30%) · V 改写(15%) · VI 摘要(15%)</p>
+          <p class="subtitle mobile-hide compact-hide">I 释义(15%) · II 非同义(10%) · III 搭配(15%) · IV 阅读(30%) · V 改写(15%) · VI 摘要(15%)</p>
         </div>
         <div class="row-gap" style="flex-wrap:nowrap;flex-shrink:0;">
           <span class="badge badge-muted mono mobile-only">${accStr}</span>
@@ -1345,7 +1345,7 @@ function renderHeader() {
       ${noticeHtml}
       ${syncHtml}
 
-      <div class="row-between">
+      <div class="row-between header-nav-row">
         <nav class="tabs" role="tablist">
           <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill">专项刷题</button>
           <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分模考</button>
@@ -1444,7 +1444,7 @@ function renderDrill() {
       .join('');
 
     return `
-      <section class="card stack-lg">
+      <section class="card stack-lg reading-one-screen">
         <div class="scroll-row">${partBtns}</div>
         <div class="scroll-row">
           ${pTabs}
@@ -1571,6 +1571,7 @@ function renderMock() {
   const ms = m.maxScores;
   const off = m.secOffsets;
   const isOneScreenMock = !cur.passage && !m.submitted;
+  const isReadingSplitMock = !!cur.passage && !m.submitted;
   const answeredCount = Object.keys(m.answers).length;
   const unansweredCount = m.questions.length - answeredCount;
 
@@ -1612,7 +1613,7 @@ function renderMock() {
     .join('');
 
   const passageHtml = cur.passage
-    ? `<div class="subcard">
+    ? `<div class="subcard sticky-passage">
          <div class="row-between" style="margin-bottom:8px;">
            <h3 style="margin:0;font-size:14.5px;">${esc(cur.passage.title)}</h3>
            ${
@@ -1648,6 +1649,28 @@ function renderMock() {
     })
     .join('');
 
+  const questionPanelHtml = `
+    <div class="subcard stack">
+      <div class="row-between muted">
+        <span>第 ${m.idx + 1}/${m.questions.length} 题 · ${esc(cur.meta)}</span>
+        <span class="mono"><strong>${cur.pts} 分</strong></span>
+      </div>
+      <div class="muted mobile-hide">${esc(cur.instruction)}</div>
+      <div class="prompt-text">${esc(cur.prompt)}</div>
+      ${m.submitted ? renderPromptZh(cur.promptZh, false) : ''}
+    </div>
+
+    <div class="opt-grid">${optsHtml}</div>
+
+    ${
+      m.submitted
+        ? `<div class="feedback ${chosen === cur.answer ? 'ok' : 'bad'}">
+             <strong>${chosen === cur.answer ? `✓ 正确 (+${cur.pts}分)` : `✗ 错误（你的选择：${esc(chosen || '未作答')}）`}</strong> · ${esc(cur.explain)}
+           </div>`
+        : ''
+    }
+  `;
+
   const secButtons = [
     ms.s1 ? `<button class="pill ${cur.sec === 1 ? 'active' : ''}" data-msec="${off[1]}">Part I (${off[1] + 1}-${off[2]})</button>` : '',
     ms.s2 ? `<button class="pill ${cur.sec === 2 ? 'active' : ''}" data-msec="${off[2]}">Part II (${off[2] + 1}-${off[3]})</button>` : '',
@@ -1662,11 +1685,11 @@ function renderMock() {
     : `<button class="btn btn-primary btn-sm" data-action="mock-submit">交卷</button>`;
 
   return `
-    <section class="card stack-lg ${isOneScreenMock ? 'one-screen-card' : ''}">
+    <section class="card stack-lg ${isOneScreenMock ? 'one-screen-card' : isReadingSplitMock ? 'reading-one-screen' : ''}">
       <div class="row-between">
         <div class="mobile-hide">
           <h2 style="margin:0;font-size:16px;">全真 ${ms.total} 分客观单选限时模考（${m.questions.length} 题）</h2>
-          <div class="muted">Part I (${ms.s1}×1) + Part II (${ms.s2}×1) + Part III (${ms.s3}×1) + Part IV (${ms.s4 / 2}×2)</div>
+          <div class="muted compact-hide">Part I (${ms.s1}×1) + Part II (${ms.s2}×1) + Part III (${ms.s3}×1) + Part IV (${ms.s4 / 2}×2)</div>
         </div>
         <div class="row-gap mobile-spread">
           <div class="row-gap">
@@ -1692,27 +1715,7 @@ function renderMock() {
       </div>
 
       <div class="one-screen-body">
-        ${passageHtml}
-
-        <div class="subcard stack">
-          <div class="row-between muted">
-            <span>第 ${m.idx + 1}/${m.questions.length} 题 · ${esc(cur.meta)}</span>
-            <span class="mono"><strong>${cur.pts} 分</strong></span>
-          </div>
-          <div class="muted mobile-hide">${esc(cur.instruction)}</div>
-          <div class="prompt-text">${esc(cur.prompt)}</div>
-          ${m.submitted ? renderPromptZh(cur.promptZh, false) : ''}
-        </div>
-
-        <div class="opt-grid">${optsHtml}</div>
-
-        ${
-          m.submitted
-            ? `<div class="feedback ${chosen === cur.answer ? 'ok' : 'bad'}">
-                 <strong>${chosen === cur.answer ? `✓ 正确 (+${cur.pts}分)` : `✗ 错误（你的选择：${esc(chosen || '未作答')}）`}</strong> · ${esc(cur.explain)}
-               </div>`
-            : ''
-        }
+        ${cur.passage ? `<div class="reading-grid">${passageHtml}<div class="stack">${questionPanelHtml}</div></div>` : questionPanelHtml}
       </div>
 
       <div class="row-between one-screen-footer">
@@ -2462,7 +2465,7 @@ function renderMemo() {
       <div class="row-between">
         <div class="mobile-hide">
           <h2 style="margin:0;font-size:16px;">${esc(MEMO.title)}</h2>
-          <div class="muted">${esc(MEMO.subtitle)}</div>
+          <div class="muted compact-hide">${esc(MEMO.subtitle)}</div>
         </div>
         <div class="row-gap mobile-spread">
           <div class="row-gap">
@@ -2743,9 +2746,13 @@ function render() {
     (state.mode === 'memo' && state.memo.viewMode === 'card') ||
     (state.mode === 'mock' && !!curMockQ && !curMockQ.passage && !state.mock.submitted) ||
     (state.mode === 'mistakes' && state.mistakeDrill.active && state.mistakeDrill.queue.length > 0);
+  const readingSplitActive =
+    (state.mode === 'drill' && state.drillPart === 'p4') ||
+    (state.mode === 'mock' && !!curMockQ && !!curMockQ.passage && !state.mock.submitted);
 
   document.body.classList.toggle('zen-mode', zenActive);
   document.body.classList.toggle('one-screen-mode', oneScreenActive);
+  document.body.classList.toggle('reading-split-mode', readingSplitActive);
 
   let body = '';
   if (state.mode === 'drill') body = renderDrill();
@@ -2923,6 +2930,11 @@ function bindEvents() {
       state.readingShowPassageMobile = true;
       state.readingEvidencePara = Number(el.dataset.hlPara);
       render();
+      requestAnimationFrame(() => {
+        try {
+          document.querySelector('.para.hl')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch {}
+      });
     });
   });
   document.querySelectorAll('[data-rqid]').forEach((el) => {
