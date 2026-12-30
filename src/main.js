@@ -135,10 +135,17 @@ function saveDrillSession(sync = true) {
   const cur = loadDrillSession();
   const scopes = { ...cur.scopes };
   if (state.drillPart !== 'p4' && state.drillQueue.length) {
+    const len = state.drillQueue.length;
+    const curIdx = ((state.drillIdx % len) + len) % len;
+    let persistIdx = curIdx;
+    if (state.drillSelected !== null) {
+      const nextUnseen = state.drillUnseenFirst ? findNextUnseenIdx(state.drillQueue, curIdx, false) : -1;
+      persistIdx = nextUnseen >= 0 ? nextUnseen : (curIdx + 1) % len;
+    }
     const scopeKey = `${state.drillPart}:${state.drillFilter}`;
     scopes[scopeKey] = {
       ids: state.drillQueue.map((q) => q.id),
-      idx: state.drillIdx % state.drillQueue.length,
+      idx: persistIdx,
     };
   }
   writeLocalJson(LS_KEYS.drillSession, {
@@ -557,9 +564,18 @@ function getQuestionSpeechText(q, done = false) {
 }
 
 function makeP1(item) {
-  const dists = shuffle(BANK.part1.filter((x) => x.answer !== item.answer))
-    .slice(0, 3)
-    .map((x) => x.answer);
+  const ansKey = String(item.answer || '').trim().toLowerCase();
+  const defKey = String(item.def || '').trim().toLowerCase();
+  const seenAns = new Set([ansKey]);
+  const dists = [];
+  for (const x of shuffle(BANK.part1)) {
+    const ak = String(x.answer || '').trim().toLowerCase();
+    const dk = String(x.def || '').trim().toLowerCase();
+    if (!ak || seenAns.has(ak) || dk === defKey) continue;
+    seenAns.add(ak);
+    dists.push(x.answer);
+    if (dists.length === 3) break;
+  }
   return {
     id: item.id,
     part: 'p1',
@@ -588,10 +604,11 @@ function makeP2(item) {
 }
 
 function makeP3(item) {
+  const twinTag = /#\d+a$/.test(item.source) ? ' · 同句空1' : /#\d+b$/.test(item.source) ? ' · 同句空2' : '';
   return {
     id: item.id,
     part: 'p3',
-    meta: `Part III · ${item.source}`,
+    meta: `Part III · ${item.source}${twinTag}`,
     instruction: 'Choose the ONE choice that best completes the sentence:',
     prompt: item.sentence,
     promptZh: item.promptZh || '',
@@ -781,8 +798,17 @@ function attachUserListeners(user) {
           if (typeof d.drillFilter === 'string' && d.drillFilter) state.drillFilter = d.drillFilter;
           state.drillStreak = Math.max(state.drillStreak, Number(d.drillStreak || 0));
           rebuildDrillQueue(true, false);
-        } else if (cloudAddedDrill && state.drillSelected === null && state.drillIdx === 0) {
-          rebuildDrillQueue(true, false);
+        } else if (cloudAddedDrill && state.drillSelected === null && state.drillPart !== 'p4' && state.drillQueue.length) {
+          const curQ = state.drillQueue[state.drillIdx % state.drillQueue.length];
+          if (state.drillIdx === 0) {
+            rebuildDrillQueue(true, false);
+          } else if (state.drillUnseenFirst && curQ && state.drillMastered[curQ.id]) {
+            const nextUnseen = findNextUnseenIdx(state.drillQueue, state.drillIdx, true);
+            if (nextUnseen >= 0) {
+              state.drillIdx = nextUnseen;
+              saveDrillSession(false);
+            }
+          }
         }
 
         userSyncHydrated = true;
@@ -803,6 +829,13 @@ function attachUserListeners(user) {
         writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
 
         if (Object.keys(cloudDrill).length !== prevDrillCount && state.drillSelected === null) {
+          if (state.drillUnseenFirst && state.drillPart !== 'p4' && state.drillQueue.length) {
+            const curQ = state.drillQueue[state.drillIdx % state.drillQueue.length];
+            if (curQ && state.drillMastered[curQ.id]) {
+              const nextUnseen = findNextUnseenIdx(state.drillQueue, state.drillIdx, true);
+              if (nextUnseen >= 0) state.drillIdx = nextUnseen;
+            }
+          }
           saveDrillSession(false);
         }
         render();
@@ -1059,6 +1092,18 @@ function buildDynamicFilters() {
 
 const FILTERS = buildDynamicFilters();
 
+function findNextUnseenIdx(queue, startIdx, inclusive = false) {
+  const len = queue.length;
+  if (!len) return -1;
+  const base = ((startIdx % len) + len) % len;
+  const startStep = inclusive ? 0 : 1;
+  for (let step = startStep; step < len + startStep; step++) {
+    const i = (base + step) % len;
+    if (!state.drillMastered[queue[i].id]) return i;
+  }
+  return -1;
+}
+
 function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
   cancelDrillAutoNext();
   if (state.drillPart === 'p4') {
@@ -1097,7 +1142,12 @@ function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
     const extras = pool.filter((q) => !used.has(q.id));
     state.drillQueue = extras.length ? [...restored, ...shuffle(extras)] : restored;
     const savedIdx = Number(savedScope.idx);
-    state.drillIdx = Number.isFinite(savedIdx) && savedIdx >= 0 ? savedIdx % state.drillQueue.length : 0;
+    let idx = Number.isFinite(savedIdx) && savedIdx >= 0 ? savedIdx % state.drillQueue.length : 0;
+    if (state.drillUnseenFirst && state.drillQueue[idx] && state.drillMastered[state.drillQueue[idx].id]) {
+      const nextUnseen = findNextUnseenIdx(state.drillQueue, idx, true);
+      if (nextUnseen >= 0) idx = nextUnseen;
+    }
+    state.drillIdx = idx;
   } else {
     if (state.drillUnseenFirst) {
       const unseen = pool.filter((x) => !state.drillMastered[x.id]);
@@ -1118,8 +1168,15 @@ function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
 
 function advanceDrill(delta) {
   cancelDrillAutoNext();
-  if (!state.drillQueue.length) return;
-  state.drillIdx = (state.drillIdx + delta + state.drillQueue.length) % state.drillQueue.length;
+  const len = state.drillQueue.length;
+  if (!len) return;
+  const curIdx = ((state.drillIdx % len) + len) % len;
+  if (delta > 0 && state.drillUnseenFirst) {
+    const nextUnseen = findNextUnseenIdx(state.drillQueue, curIdx, false);
+    state.drillIdx = nextUnseen >= 0 ? nextUnseen : (curIdx + delta + len) % len;
+  } else {
+    state.drillIdx = (curIdx + delta + len) % len;
+  }
   state.drillSelected = null;
   state.drillShowHint = false;
   state.drillShowZh = false;
@@ -1475,13 +1532,16 @@ function renderDrill() {
   const ok = state.drillSelected === q.answer;
   const isSavedMistake = !!state.mistakes[q.id];
   const masteredInQueue = state.drillQueue.reduce((acc, it) => acc + (state.drillMastered[it.id] ? 1 : 0), 0);
+  const remainingUnseen = state.drillQueue.length - masteredInQueue;
+  const allMastered = remainingUnseen === 0 && state.drillQueue.length > 0;
+  const isMasteredQ = !!state.drillMastered[q.id];
   const masteredPct = state.drillQueue.length ? Math.round((masteredInQueue / state.drillQueue.length) * 100) : 0;
 
   return `
     <section class="card stack-lg one-screen-card">
       <div class="scroll-row">${partBtns}</div>
 
-      <div class="drill-progress-bar" title="本组已答对 ${masteredInQueue}/${state.drillQueue.length} 题">
+      <div class="drill-progress-bar" title="本组已答对 ${masteredInQueue}/${state.drillQueue.length} 题，还剩 ${remainingUnseen} 题未掌握">
         <div class="drill-progress-fill" style="width:${masteredPct}%"></div>
       </div>
 
@@ -1501,7 +1561,16 @@ function renderDrill() {
       <div class="one-screen-body">
         <div class="subcard stack">
           <div class="row-between">
-            <span class="badge badge-muted">${esc(q.meta)}</span>
+            <div class="row-gap">
+              <span class="badge badge-muted">${esc(q.meta)}</span>
+              ${
+                allMastered
+                  ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">🎉 已通关·复刷</span>'
+                  : isMasteredQ && !done
+                  ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">✓ 已掌握</span>'
+                  : ''
+              }
+            </div>
             <div class="row-gap">
               <button class="btn btn-sm" data-action="drill-speak" title="朗读英文（快捷键 R）">🔊</button>
               ${q.clue ? `<button class="btn btn-sm ${state.drillShowHint ? 'btn-soft' : ''}" data-action="toggle-hint">${state.drillShowHint ? '隐藏线索' : '提示线索'}</button>` : ''}
