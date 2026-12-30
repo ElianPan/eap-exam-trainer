@@ -56,6 +56,7 @@ const LS_KEYS = {
   memoPrefs: 'eap_memo_prefs_v1',
   drillMastered: 'eap_drill_mastered_v1',
   drillPrefs: 'eap_drill_prefs_v1',
+  drillSession: 'eap_drill_session_v1',
 };
 
 function emptyProgress() {
@@ -101,6 +102,35 @@ function saveDrillPrefs() {
   writeLocalJson(LS_KEYS.drillPrefs, {
     autoNext: !!state.drillAutoNext,
     unseenFirst: !!state.drillUnseenFirst,
+  });
+}
+
+function loadDrillSession() {
+  const raw = readLocalJson(LS_KEYS.drillSession, {});
+  const validPart = ['p1', 'p2', 'p3', 'p4'].includes(raw.part) ? raw.part : 'p1';
+  return {
+    part: validPart,
+    filter: typeof raw.filter === 'string' ? raw.filter : 'all',
+    streak: typeof raw.streak === 'number' && raw.streak >= 0 ? raw.streak : 0,
+    scopes: raw.scopes && typeof raw.scopes === 'object' ? raw.scopes : {},
+  };
+}
+
+function saveDrillSession() {
+  const cur = loadDrillSession();
+  const scopes = { ...cur.scopes };
+  if (state.drillPart !== 'p4' && state.drillQueue.length) {
+    const scopeKey = `${state.drillPart}:${state.drillFilter}`;
+    scopes[scopeKey] = {
+      ids: state.drillQueue.map((q) => q.id),
+      idx: state.drillIdx % state.drillQueue.length,
+    };
+  }
+  writeLocalJson(LS_KEYS.drillSession, {
+    part: state.drillPart,
+    filter: state.drillFilter,
+    streak: state.drillStreak,
+    scopes,
   });
 }
 
@@ -267,6 +297,7 @@ function stopMemoAutoPlay() {
 
 const INIT_MEMO_PREFS = loadMemoPrefs();
 const INIT_DRILL_PREFS = loadDrillPrefs();
+const INIT_DRILL_SESSION = loadDrillSession();
 
 // ===================== STATE =====================
 const state = {
@@ -283,11 +314,11 @@ const state = {
   examAttempts: isCloudEnabled ? [] : readLocalJson(LS_KEYS.attempts, []),
 
   // Active in-session drill state
-  drillPart: 'p1',
-  drillFilter: 'all',
+  drillPart: INIT_DRILL_SESSION.part,
+  drillFilter: INIT_DRILL_SESSION.filter,
   drillQueue: [],
   drillIdx: 0,
-  drillStreak: 0,
+  drillStreak: INIT_DRILL_SESSION.streak,
   drillSelected: null,
   drillShowHint: false,
   drillShowZh: false,
@@ -821,8 +852,16 @@ function buildDynamicFilters() {
 
 const FILTERS = buildDynamicFilters();
 
-function rebuildDrillQueue() {
+function rebuildDrillQueue(forceReshuffle = false) {
   cancelDrillAutoNext();
+  if (state.drillPart === 'p4') {
+    saveDrillSession();
+    return;
+  }
+  const validFilters = FILTERS[state.drillPart];
+  if (validFilters && !validFilters.some(([v]) => v === state.drillFilter)) {
+    state.drillFilter = 'all';
+  }
   const f = state.drillFilter;
   let pool = [];
   if (state.drillPart === 'p1') {
@@ -835,18 +874,38 @@ function rebuildDrillQueue() {
     pool = BANK.part3.filter((x) => f === 'all' || extractSourcePrefix(x.source) === f).map(makeP3);
   }
 
-  if (state.drillUnseenFirst) {
-    const unseen = pool.filter((x) => !state.drillMastered[x.id]);
-    const seen = pool.filter((x) => !!state.drillMastered[x.id]);
-    state.drillQueue = [...shuffle(unseen), ...shuffle(seen)];
+  const scopeKey = `${state.drillPart}:${state.drillFilter}`;
+  const savedScope = !forceReshuffle ? loadDrillSession().scopes?.[scopeKey] : null;
+  if (savedScope && Array.isArray(savedScope.ids) && savedScope.ids.length && pool.length) {
+    const byId = new Map(pool.map((q) => [q.id, q]));
+    const restored = [];
+    const used = new Set();
+    for (const id of savedScope.ids) {
+      const q = byId.get(id);
+      if (q && !used.has(id)) {
+        restored.push(q);
+        used.add(id);
+      }
+    }
+    const extras = pool.filter((q) => !used.has(q.id));
+    state.drillQueue = extras.length ? [...restored, ...shuffle(extras)] : restored;
+    const savedIdx = Number(savedScope.idx);
+    state.drillIdx = Number.isFinite(savedIdx) && savedIdx >= 0 ? savedIdx % state.drillQueue.length : 0;
   } else {
-    state.drillQueue = shuffle(pool);
+    if (state.drillUnseenFirst) {
+      const unseen = pool.filter((x) => !state.drillMastered[x.id]);
+      const seen = pool.filter((x) => !!state.drillMastered[x.id]);
+      state.drillQueue = [...shuffle(unseen), ...shuffle(seen)];
+    } else {
+      state.drillQueue = shuffle(pool);
+    }
+    state.drillIdx = 0;
   }
 
-  state.drillIdx = 0;
   state.drillSelected = null;
   state.drillShowHint = false;
   state.drillShowZh = false;
+  saveDrillSession();
 }
 
 function advanceDrill(delta) {
@@ -856,6 +915,7 @@ function advanceDrill(delta) {
   state.drillSelected = null;
   state.drillShowHint = false;
   state.drillShowZh = false;
+  saveDrillSession();
   render();
 }
 
@@ -870,6 +930,7 @@ async function answerDrill(opt) {
     state.drillMastered[q.id] = true;
     writeLocalJson(LS_KEYS.drillMastered, state.drillMastered);
   }
+  saveDrillSession();
   state.drillAutoNextPending = ok && state.drillAutoNext;
   render();
 
@@ -1224,7 +1285,7 @@ function renderDrill() {
         </div>
         <div class="row-gap muted mono" style="flex-wrap:nowrap;">
           <span>${(state.drillIdx % state.drillQueue.length) + 1}/${state.drillQueue.length}</span>
-          <span class="mobile-hide" title="本组已答对题数">✓${masteredInQueue}</span>
+          <span title="本组已答对题数" style="color:var(--success);font-weight:700;">✓${masteredInQueue}</span>
           <span title="当前连对">🔥${state.drillStreak}</span>
         </div>
       </div>
@@ -2544,7 +2605,7 @@ function bindEvents() {
       cancelDrillAutoNext();
       state.drillPart = el.dataset.dpart;
       state.drillFilter = 'all';
-      if (state.drillPart !== 'p4') rebuildDrillQueue();
+      rebuildDrillQueue(false);
       render();
     });
   });
@@ -2553,13 +2614,13 @@ function bindEvents() {
   if (sel) {
     sel.addEventListener('change', () => {
       state.drillFilter = sel.value;
-      rebuildDrillQueue();
+      rebuildDrillQueue(false);
       render();
     });
   }
 
   document.querySelector('[data-action="drill-reshuffle"]')?.addEventListener('click', () => {
-    rebuildDrillQueue();
+    rebuildDrillQueue(true);
     render();
   });
   document.querySelector('[data-action="toggle-autonext"]')?.addEventListener('click', () => {
