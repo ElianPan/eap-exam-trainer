@@ -1,6 +1,7 @@
 import './styles.css';
 import BANK from './data/objective_bank.json';
 import MEMO from './data/memorization_list.json';
+import { analyzeProficiency, buildBankIndex } from '../lib/proficiency.js';
 import {
   isCloudEnabled,
   auth,
@@ -44,6 +45,7 @@ const MEMO_ALL_ITEMS = MEMO.sections.flatMap((sec) =>
 );
 const MEMO_BY_ID = Object.fromEntries(MEMO_ALL_ITEMS.map((it) => [it.id, it]));
 const MEMO_TOTAL = MEMO_ALL_ITEMS.length;
+const BANK_CATALOG = buildBankIndex(BANK, MEMO);
 
 // ===================== LOCAL STORAGE FALLBACK =====================
 const LS_KEYS = {
@@ -349,6 +351,13 @@ const state = {
   drillUnseenFirst: INIT_DRILL_PREFS.unseenFirst,
   drillAutoNextPending: false,
   drillMastered: readLocalJson(LS_KEYS.drillMastered, {}),
+  proficiency: {
+    report: null,
+    signature: '',
+    lastAttemptSig: '',
+    loading: false,
+    error: '',
+  },
 
   // Part IV reading drill state
   readingIdx: 0,
@@ -1310,6 +1319,7 @@ async function submitMock() {
   const deltas = { p1Correct: 0, p1Total: 0, p2Correct: 0, p2Total: 0, p3Correct: 0, p3Total: 0, p4Correct: 0, p4Total: 0 };
   const wrongList = [];
 
+  let newMastered = false;
   state.mock.questions.forEach((q, i) => {
     const ok = state.mock.answers[i] === q.answer;
     deltas[`${q.part}Total`] += 1;
@@ -1320,10 +1330,15 @@ async function submitMock() {
       if (q.sec === 2) s2 += q.pts;
       if (q.sec === 3) s3 += q.pts;
       if (q.sec === 4) s4 += q.pts;
+      if (!state.drillMastered[q.id]) {
+        state.drillMastered[q.id] = true;
+        newMastered = true;
+      }
     } else {
       wrongList.push(q);
     }
   });
+  if (newMastered) saveDrillMastered(state.drillMastered);
 
   const elapsed = 65 * 60 - state.mock.secsLeft;
   const ms = state.mock.maxScores;
@@ -1408,7 +1423,7 @@ function renderHeader() {
           <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分模考</button>
           <button class="tab-btn ${state.mode === 'memo' ? 'active' : ''}" data-mode="memo">直接开背 (${memoMasteredCount()}/${MEMO_TOTAL})</button>
           <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题本 (${mCnt})</button>
-          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">统计</button>
+          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">智能分析</button>
         </nav>
         <div class="kpi-strip mobile-hide">
           <div class="kpi-box"><div class="kpi-lbl">${isCloudEnabled ? '云端正确率' : '累计正确率'}</div><div class="kpi-val">${accStr}</div></div>
@@ -1908,35 +1923,267 @@ function renderMistakes() {
   `;
 }
 
+function buildProficiencyPayload() {
+  const drillMasteredIds = Object.keys(state.drillMastered || {}).filter((k) => state.drillMastered[k]);
+  const memoMasteredIds = Object.keys(state.memo.mastered || {}).filter((k) => state.memo.mastered[k]);
+  const memoStarredIds = Object.keys(state.memo.starred || {}).filter((k) => state.memo.starred[k]);
+  const mistakes = Object.values(state.mistakes || {}).map((m) => ({
+    questionId: m.questionId,
+    part: m.part,
+    meta: m.meta,
+    prompt: m.prompt,
+    answer: m.answer,
+    wrongCount: m.wrongCount || 1,
+  }));
+  const examAttempts = (state.examAttempts || []).slice(0, 30).map((a) => ({
+    totalScore: a.totalScore,
+    part1Score: a.part1Score,
+    part2Score: a.part2Score,
+    part3Score: a.part3Score,
+    part4Score: a.part4Score,
+    answeredCount: a.answeredCount,
+    durationSeconds: a.durationSeconds,
+  }));
+  const t = todayKey();
+  const memoDailyCount = state.memo.daily?.date === t ? Number(state.memo.daily.count || 0) : 0;
+  const p = state.progress;
+  const signature = [
+    p.p1Correct, p.p1Total, p.p2Correct, p.p2Total,
+    p.p3Correct, p.p3Total, p.p4Correct, p.p4Total,
+    drillMasteredIds.length, memoMasteredIds.length, memoStarredIds.length,
+    mistakes.length, mistakes.reduce((a, m) => a + (m.wrongCount || 1), 0),
+    examAttempts.length, memoDailyCount,
+  ].join('|');
+
+  return {
+    signature,
+    payload: {
+      progress: state.progress,
+      drillMasteredIds,
+      memoMasteredIds,
+      memoStarredIds,
+      mistakes,
+      examAttempts,
+      memoDailyCount,
+    },
+  };
+}
+
+async function fetchBackendProficiency(force = false) {
+  const { signature, payload } = buildProficiencyPayload();
+  if (!force && (state.proficiency.loading || state.proficiency.lastAttemptSig === signature)) {
+    return;
+  }
+  state.proficiency.loading = true;
+  state.proficiency.lastAttemptSig = signature;
+  if (force && state.mode === 'stats') render();
+
+  try {
+    const resp = await fetch('/api/proficiency/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const report = await resp.json();
+    state.proficiency.report = report;
+    state.proficiency.signature = signature;
+    state.proficiency.loading = false;
+    state.proficiency.error = '';
+  } catch {
+    state.proficiency.loading = false;
+    state.proficiency.error = 'offline';
+  }
+  if (state.mode === 'stats') render();
+}
+
+function executeSmartAction(act) {
+  if (!act || !act.type) return;
+  cancelDrillAutoNext();
+  cancelMockSubmitConfirm();
+  stopMemoAutoPlay();
+  state.memo.zenMode = false;
+
+  if (act.type === 'drill') {
+    state.mode = 'drill';
+    state.drillPart = act.part || 'p1';
+    state.drillFilter = act.filter || 'all';
+    rebuildDrillQueue(false);
+    render();
+  } else if (act.type === 'reading') {
+    state.mode = 'drill';
+    state.drillPart = 'p4';
+    state.readingIdx = Number(act.readingIdx) || 0;
+    state.readingEvidencePara = -1;
+    state.readingShowPassageMobile = true;
+    render();
+  } else if (act.type === 'memo') {
+    state.mode = 'memo';
+    if (act.secId) state.memo.secId = act.secId;
+    state.memo.grpId = 'all';
+    state.memo.query = '';
+    state.memo.fcScopeKey = '';
+    saveMemoPrefs();
+    render();
+  } else if (act.type === 'mock') {
+    state.mode = 'mock';
+    if (!state.mock.questions.length) initMockExam();
+    else render();
+  } else if (act.type === 'mistake-hardest') {
+    const list = Object.values(state.mistakes);
+    state.mode = 'mistakes';
+    if (list.length) {
+      const queue = list
+        .slice()
+        .sort((a, b) => (b.wrongCount || 1) - (a.wrongCount || 1))
+        .map((m) => ({
+          ...m,
+          _options: lookupOptionsForMistake(m),
+        }));
+      state.mistakeDrill = { active: true, queue, idx: 0, selected: null, showZh: false };
+    }
+    render();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 function renderStats() {
-  if (isCloudEnabled && !state.user) {
-    return `
-      <section class="card stack-lg" style="text-align:center;padding:28px 18px;">
-        <h2 style="margin:0;font-size:17px;">登录后查看跨设备成绩预测与历史模考</h2>
-        <p class="muted" style="max-width:440px;margin:0 auto;">你的各题型正确率与每次 70 分限时模考成绩将自动同步保存在个人账号下。</p>
-        <div>
-          <button class="btn btn-primary" data-action="signin">使用 Google 账号登录</button>
-        </div>
-      </section>
-    `;
+  const { signature, payload } = buildProficiencyPayload();
+  const hasFreshServer = state.proficiency.report && state.proficiency.signature === signature;
+  const report = hasFreshServer ? state.proficiency.report : analyzeProficiency(payload, BANK_CATALOG);
+
+  if (!hasFreshServer && !state.proficiency.loading && state.proficiency.lastAttemptSig !== signature) {
+    queueMicrotask(() => fetchBackendProficiency(false));
   }
 
-  const p = state.progress;
-  const rows = [
-    { key: 'p1', name: 'Part I · 英英释义', w: 15, c: p.p1Correct, t: p.p1Total },
-    { key: 'p2', name: 'Part II · 非同义词', w: 10, c: p.p2Correct, t: p.p2Total },
-    { key: 'p3', name: 'Part III · 单句与搭配', w: 15, c: p.p3Correct, t: p.p3Total },
-    { key: 'p4', name: 'Part IV · 学术阅读', w: 30, c: p.p4Correct, t: p.p4Total },
-  ];
+  const r = 38;
+  const circ = Number((2 * Math.PI * r).toFixed(2));
+  const dashOffset = Number((circ * (1 - Math.max(0, Math.min(100, report.overallScore)) / 100)).toFixed(2));
+  const t = report.totals;
+  const engineLabel = state.proficiency.loading
+    ? '⏳ 后台分析中…'
+    : report.engine === 'server'
+    ? '✓ 后台智能引擎'
+    : '⚡ 本地即时引擎';
 
-  let est = 0;
-  let any = false;
-  rows.forEach((r) => {
-    if (r.t > 0) {
-      any = true;
-      est += (r.c / r.t) * r.w;
-    }
-  });
+  const guestBanner = isCloudEnabled && !state.user
+    ? `<div class="alert-banner">
+         <span>当前正在分析本机刷题与背诵记录；登录 Google 账号可跨设备合并云端错题、模考与正确率。</span>
+         <button class="btn btn-primary btn-sm" data-action="signin">Google 登录同步</button>
+       </div>`
+    : '';
+
+  const recsHtml = report.recommendations.length
+    ? report.recommendations
+        .map(
+          (rec) => `
+        <div class="prof-rec-card rank-${rec.rank}">
+          <div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;">
+            <span class="prof-rank">#${rec.rank}</span>
+            <div style="min-width:0;flex:1;">
+              <div class="row-gap" style="margin-bottom:2px;">
+                <strong style="font-size:14px;">${esc(rec.title)}</strong>
+                <span class="badge badge-muted">${esc(rec.badge)}</span>
+              </div>
+              <div class="muted">${esc(rec.reason)}</div>
+            </div>
+          </div>
+          <button class="btn btn-sm ${rec.rank === 1 ? 'btn-primary' : 'btn-soft'}" style="flex-shrink:0;" data-smart-act="${esc(JSON.stringify(rec.action))}">${esc(rec.action.label)}</button>
+        </div>`
+        )
+        .join('')
+    : '<div class="subcard muted" style="text-align:center;">🎉 各板块熟练度已全面达标！保持考前每天 1 套限时模考维持手感即可。</div>';
+
+  const partsHtml = report.parts
+    .map((pt) => {
+      const detailLeft =
+        pt.kind === 'objective'
+          ? `掌握 ${pt.mastered}/${pt.total} (${pt.coveragePct}%) · 正确率 ${pt.answered ? `${pt.accPct}%` : '--'}${
+              pt.mistakeCount ? ` · 错 ${pt.mistakeCount}` : ''
+            }`
+          : `背诵清单 ${pt.mastered}/${pt.total} (${pt.coveragePct}%)`;
+      return `
+        <div class="subcard stack">
+          <div class="row-between">
+            <div class="row-gap">
+              <strong>${esc(pt.name)}</strong>
+              <span class="badge badge-muted">占 ${pt.weight} 分</span>
+            </div>
+            <div class="row-gap">
+              <span class="badge" style="background:var(--surface);border:1px solid ${pt.tier.colorVar};color:${pt.tier.colorVar};">
+                ${esc(pt.tier.code)} · ${pt.proficiency}
+              </span>
+              <button class="btn btn-sm" data-smart-act="${esc(JSON.stringify(pt.action))}">${esc(pt.action.label)}</button>
+            </div>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${pt.proficiency}%;background:${pt.tier.colorVar};"></div>
+          </div>
+          <div class="row-between muted">
+            <span>${detailLeft}</span>
+            <strong class="mono" style="color:var(--text);">估 ${pt.estScore}/${pt.weight}</strong>
+          </div>
+          <div class="muted" style="font-size:12px;">${esc(pt.statusText)}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const unitsHtml = report.units
+    .map(
+      (u) => `
+      <button class="unit-tile level-${esc(u.level)}" data-smart-act="${esc(JSON.stringify(u.action))}" title="点击直接专练 ${esc(u.partLabel)} · ${esc(u.label)}">
+        <div class="unit-tile-top">
+          <span class="unit-tile-part">${esc(u.partLabel)}</span>
+          <span class="unit-tile-score" style="color:${u.tier.colorVar};">${u.proficiency > 0 ? `${u.proficiency}分` : '未刷'}</span>
+        </div>
+        <div class="unit-tile-name">${esc(u.label)}</div>
+        <div class="unit-tile-meta">
+          <span class="mono">${u.mastered}/${u.total}</span>
+          <span>${u.mistakeCount ? `<strong style="color:var(--error);">错 ${u.mistakeCount}</strong>` : esc(u.tier.label)}</span>
+        </div>
+      </button>`
+    )
+    .join('');
+
+  const stubbornHtml = report.stubbornMistakes.length
+    ? `<div class="stack">
+         <div class="row-between">
+           <h3 style="margin:4px 0 0;font-size:15px;">🔥 高频薄弱错题诊断（按错次排序）</h3>
+           <button class="btn btn-sm btn-primary" data-smart-act="${esc(JSON.stringify({ type: 'mistake-hardest' }))}">专攻高频错题 →</button>
+         </div>
+         <div class="stack">
+           ${report.stubbornMistakes
+             .map(
+               (m) => `
+             <div class="stubborn-row">
+               <div style="min-width:0;flex:1;">
+                 <div class="muted" style="font-size:11.5px;margin-bottom:2px;">${esc(m.meta)}</div>
+                 <div class="stubborn-prompt">${esc(m.prompt)}</div>
+                 <div class="muted" style="font-size:12px;margin-top:2px;">正解：<strong>${esc(m.answer)}</strong></div>
+               </div>
+               <span class="badge" style="background:var(--error-soft);color:var(--error);flex-shrink:0;">错 ${m.wrongCount} 次</span>
+             </div>`
+             )
+             .join('')}
+         </div>
+       </div>`
+    : '';
+
+  const mi = report.mockInsights;
+  const mockInsightBar = mi
+    ? `<div class="kpi-strip">
+         <div class="kpi-box"><div class="kpi-lbl">最新模考</div><div class="kpi-val">${mi.latestScore}</div></div>
+         <div class="kpi-box"><div class="kpi-lbl">最高分</div><div class="kpi-val" style="color:var(--success);">${mi.bestScore}</div></div>
+         ${
+           mi.delta !== null
+             ? `<div class="kpi-box"><div class="kpi-lbl">较上次</div><div class="kpi-val" style="color:${mi.delta >= 0 ? 'var(--success)' : 'var(--error)'};">${mi.delta >= 0 ? `+${mi.delta}` : mi.delta}</div></div>`
+             : ''
+         }
+         ${mi.avgSecsPerQ ? `<div class="kpi-box"><div class="kpi-lbl">均速</div><div class="kpi-val">${mi.avgSecsPerQ}s/题</div></div>` : ''}
+         ${mi.weakestPartLabel ? `<div class="kpi-box"><div class="kpi-lbl">模考短板</div><div class="kpi-val" style="color:var(--warning);">${esc(mi.weakestPartLabel)}</div></div>` : ''}
+       </div>`
+    : '';
 
   const attemptsHtml = state.examAttempts.length
     ? state.examAttempts
@@ -1963,41 +2210,94 @@ function renderStats() {
     <section class="card stack-lg">
       <div class="row-between">
         <div>
-          <h2 style="margin:0;font-size:16px;">客观题 70 分折算预测</h2>
-          <div class="muted">按各部分权重折算，目标建议稳定达到 52 / 70 以上</div>
+          <h2 style="margin:0;font-size:16px;">后台智能熟练度分析</h2>
+          <div class="muted">综合覆盖率、贝叶斯平滑正确率、错题重复度与全卷 100 分权重实时诊断</div>
         </div>
-        <button class="btn btn-sm" data-action="reset-progress">清零统计</button>
+        <div class="row-gap">
+          <span class="badge ${report.engine === 'server' ? '' : 'badge-muted'}">${engineLabel}</span>
+          <button class="btn btn-sm" data-action="refresh-proficiency">🔄 刷新诊断</button>
+          ${canPersistPersonalData() ? '<button class="btn btn-sm" data-action="reset-progress">清零正确率</button>' : ''}
+        </div>
       </div>
 
-      <div class="subcard row-between">
-        <div>
-          <div class="muted">按当前各题型正确率折算</div>
-          <div class="mono" style="font-size:26px;font-weight:800;">${any ? est.toFixed(1) : '--'} <span class="muted" style="font-size:14px;">/ 70</span></div>
-        </div>
-        <button class="btn btn-primary btn-sm" data-mode="mock">去测 1 套限时模考</button>
-      </div>
+      ${guestBanner}
 
-      <div class="stat-grid">
-        ${rows
-          .map((r) => {
-            const pct = r.t ? Math.round((r.c / r.t) * 100) : 0;
-            return `<div class="subcard stack">
-              <div class="row-between">
-                <strong>${r.name}</strong>
-                <span class="muted mono">占 ${r.w} 分</span>
-              </div>
-              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
-              <div class="row-between muted">
-                <span>已刷 ${r.t} 题 · 对 ${r.c} 题</span>
-                <strong class="mono" style="color:var(--text)">${r.t ? pct + '%' : '未作答'}</strong>
-              </div>
-            </div>`;
-          })
-          .join('')}
+      <div class="prof-hero">
+        <div class="prof-gauge-wrap">
+          <div class="prof-gauge" aria-label="综合熟练度 ${report.overallScore} 分">
+            <svg viewBox="0 0 92 92">
+              <circle cx="46" cy="46" r="${r}" fill="none" stroke="var(--border)" stroke-width="8" />
+              <circle cx="46" cy="46" r="${r}" fill="none" stroke="${report.tier.colorVar}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${dashOffset}" />
+            </svg>
+            <div class="prof-gauge-center">
+              <span class="prof-gauge-score" style="color:${report.tier.colorVar};">${report.overallScore}</span>
+              <span class="prof-gauge-lbl">熟练度</span>
+            </div>
+          </div>
+          <div>
+            <div class="row-gap" style="margin-bottom:4px;">
+              <span class="badge" style="background:var(--surface);border:1px solid ${report.tier.colorVar};color:${report.tier.colorVar};">
+                ${esc(report.tier.code)} 级 · ${esc(report.tier.label)}
+              </span>
+            </div>
+            <div class="muted" style="font-size:12.5px;">客观熟练度 <strong>${report.objectiveProficiency}</strong>/100</div>
+            <div class="muted" style="font-size:12.5px;">累计作答 ${t.totalAnswered} 次 · 正确率 ${t.totalAnswered ? `${t.overallAccPct}%` : '--'}</div>
+          </div>
+        </div>
+
+        <div class="prof-hero-metrics">
+          <div class="prof-metric">
+            <div class="prof-metric-lbl">客观题折算预测</div>
+            <div class="prof-metric-val">${report.estimated70} <span class="muted" style="font-size:12px;">/70</span></div>
+            <div class="prof-metric-sub">安全线建议 52+</div>
+          </div>
+          <div class="prof-metric">
+            <div class="prof-metric-lbl">全卷冲刺预测</div>
+            <div class="prof-metric-val">${report.estimated100} <span class="muted" style="font-size:12px;">/100</span></div>
+            <div class="prof-metric-sub">含 Part V/VI 背诵</div>
+          </div>
+          <div class="prof-metric">
+            <div class="prof-metric-lbl">刷题掌握覆盖</div>
+            <div class="prof-metric-val">${t.objMastered}<span class="muted" style="font-size:12px;">/${t.objTotal}</span></div>
+            <div class="prof-metric-sub">覆盖率 ${t.objCoveragePct}%</div>
+          </div>
+          <div class="prof-metric">
+            <div class="prof-metric-lbl">开背清单 / 错题</div>
+            <div class="prof-metric-val">${t.memoMastered}<span class="muted" style="font-size:12px;">/${t.memoTotal}</span></div>
+            <div class="prof-metric-sub">待清错题 <strong style="color:${t.unresolvedMistakes ? 'var(--error)' : 'var(--success)'};">${t.unresolvedMistakes}</strong></div>
+          </div>
+        </div>
       </div>
 
       <div class="stack">
-        <h3 style="margin:4px 0 0;font-size:15px;">历史限时模考记录</h3>
+        <div class="row-between">
+          <h3 style="margin:2px 0 0;font-size:15px;">🎯 智能提分优先级 TOP 3</h3>
+          <span class="muted" style="font-size:12px;">按卷面分值 × 提分空间实时排序</span>
+        </div>
+        <div class="stack">${recsHtml}</div>
+      </div>
+
+      <div class="stack">
+        <h3 style="margin:2px 0 0;font-size:15px;">📊 六大题型熟练度诊断（Part I–VI 全卷）</h3>
+        <div class="stat-grid">${partsHtml}</div>
+      </div>
+
+      <div class="stack">
+        <div class="row-between">
+          <h3 style="margin:2px 0 0;font-size:15px;">🗺️ 单元与考点熟练度热力图</h3>
+          <span class="muted" style="font-size:12px;">点击任意薄弱单元直接开刷</span>
+        </div>
+        <div class="unit-grid">${unitsHtml}</div>
+      </div>
+
+      ${stubbornHtml}
+
+      <div class="stack">
+        <div class="row-between">
+          <h3 style="margin:4px 0 0;font-size:15px;">📈 历史限时模考记录</h3>
+          <button class="btn btn-primary btn-sm" data-mode="mock">去测 1 套限时模考</button>
+        </div>
+        ${mockInsightBar}
         ${attemptsHtml}
       </div>
     </section>
@@ -3015,6 +3315,10 @@ function bindEvents() {
       if (!qObj) return;
       state.readingAnswers[qid] = val;
       const ok = val === qObj.answer;
+      if (ok && !state.drillMastered[qid]) {
+        state.drillMastered[qid] = true;
+        saveDrillMastered(state.drillMastered);
+      }
       render();
       if (canPersistPersonalData()) {
         await persistProgressDelta({ p4Total: 1, p4Correct: ok ? 1 : 0 });
@@ -3327,8 +3631,19 @@ function bindEvents() {
     bindMemoListEvents();
   }
 
-  // Stats reset
+  // Stats & smart proficiency controls
   document.querySelector('[data-action="reset-progress"]')?.addEventListener('click', resetCloudProgress);
+  document.querySelector('[data-action="refresh-proficiency"]')?.addEventListener('click', () => {
+    fetchBackendProficiency(true);
+  });
+  document.querySelectorAll('[data-smart-act]').forEach((el) => {
+    el.addEventListener('click', () => {
+      try {
+        const act = JSON.parse(el.dataset.smartAct);
+        executeSmartAction(act);
+      } catch {}
+    });
+  });
 }
 
 // Keyboard shortcuts for desktop users

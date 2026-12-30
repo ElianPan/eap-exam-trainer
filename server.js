@@ -1,16 +1,64 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { analyzeProficiency, buildBankIndex } from './lib/proficiency.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.join(__dirname, 'dist');
 
+function loadBankCatalog() {
+  const indexPath = path.join(__dirname, 'lib', 'bank_index.json');
+  if (fs.existsSync(indexPath)) {
+    return JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
+  }
+  const bankPath = path.join(__dirname, 'src', 'data', 'objective_bank.json');
+  const memoPath = path.join(__dirname, 'src', 'data', 'memorization_list.json');
+  if (fs.existsSync(bankPath) && fs.existsSync(memoPath)) {
+    return buildBankIndex(
+      JSON.parse(fs.readFileSync(bankPath, 'utf-8')),
+      JSON.parse(fs.readFileSync(memoPath, 'utf-8'))
+    );
+  }
+  return { p1: [], p2: [], p3: [], p4: [], memoSections: {} };
+}
+
+const BANK_CATALOG = loadBankCatalog();
+
 const app = express();
 app.disable('x-powered-by');
+app.use(express.json({ limit: '128kb' }));
+
+app.use((err, _req, res, next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON payload' });
+  }
+  return next(err);
+});
 
 app.get('/healthz', (_req, res) => {
   res.status(200).json({ status: 'ok' });
+});
+
+app.post('/api/proficiency/analyze', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const safeInput = {
+    progress: body.progress && typeof body.progress === 'object' ? body.progress : {},
+    drillMasteredIds: Array.isArray(body.drillMasteredIds) ? body.drillMasteredIds.slice(0, 2000) : [],
+    memoMasteredIds: Array.isArray(body.memoMasteredIds) ? body.memoMasteredIds.slice(0, 2000) : [],
+    memoStarredIds: Array.isArray(body.memoStarredIds) ? body.memoStarredIds.slice(0, 2000) : [],
+    mistakes: Array.isArray(body.mistakes) ? body.mistakes.slice(0, 1000) : [],
+    examAttempts: Array.isArray(body.examAttempts) ? body.examAttempts.slice(0, 50) : [],
+    memoDailyCount: Number(body.memoDailyCount) || 0,
+  };
+  const report = analyzeProficiency(safeInput, BANK_CATALOG);
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ ...report, engine: 'server' });
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
 });
 
 app.use(
