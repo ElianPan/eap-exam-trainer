@@ -90,6 +90,21 @@ function todayKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function saveMemoMastered(map, sync = true) {
+  writeLocalJson(LS_KEYS.memoMastered, map);
+  if (sync) scheduleUserSync(true);
+}
+
+function saveMemoStarred(map, sync = true) {
+  writeLocalJson(LS_KEYS.memoStarred, map);
+  if (sync) scheduleUserSync(true);
+}
+
+function saveDrillMastered(map, sync = true) {
+  writeLocalJson(LS_KEYS.drillMastered, map);
+  if (sync) scheduleUserSync(true);
+}
+
 function loadDrillPrefs() {
   const raw = readLocalJson(LS_KEYS.drillPrefs, {});
   return {
@@ -116,7 +131,7 @@ function loadDrillSession() {
   };
 }
 
-function saveDrillSession() {
+function saveDrillSession(sync = true) {
   const cur = loadDrillSession();
   const scopes = { ...cur.scopes };
   if (state.drillPart !== 'p4' && state.drillQueue.length) {
@@ -132,6 +147,7 @@ function saveDrillSession() {
     streak: state.drillStreak,
     scopes,
   });
+  if (sync) scheduleUserSync(false);
 }
 
 function loadMemoDaily() {
@@ -391,6 +407,90 @@ const state = {
 let unsubProgress = null;
 let unsubMistakes = null;
 let unsubAttempts = null;
+let unsubUserSync = null;
+let userSyncHydrated = false;
+let userSyncWriteTimer = null;
+
+const LAST_UID_KEY = 'eap_last_uid_v1';
+const VALID_ID_RE = /^[a-zA-Z0-9_-]+$/;
+
+function mapToCsv(map, maxBytes) {
+  const ids = Object.keys(map || {}).filter((k) => map[k] && VALID_ID_RE.test(k));
+  ids.sort();
+  const out = [];
+  let len = 0;
+  for (const id of ids) {
+    const add = out.length ? id.length + 1 : id.length;
+    if (len + add > maxBytes) break;
+    out.push(id);
+    len += add;
+  }
+  return out.join(',');
+}
+
+function csvToMap(csv) {
+  const m = {};
+  if (!csv || typeof csv !== 'string') return m;
+  csv.split(',').forEach((raw) => {
+    const id = raw.trim();
+    if (id && VALID_ID_RE.test(id)) m[id] = true;
+  });
+  return m;
+}
+
+function buildUserSyncPayload(uid) {
+  const t = todayKey();
+  const daily = state.memo.daily?.date === t ? state.memo.daily : { date: t, count: 0 };
+  const validPart = ['p1', 'p2', 'p3', 'p4'].includes(state.drillPart) ? state.drillPart : 'p1';
+  const safeFilter = String(state.drillFilter || 'all').slice(0, 48) || 'all';
+  return {
+    ownerId: uid,
+    drillMasteredCsv: mapToCsv(state.drillMastered, 8000),
+    drillPart: validPart,
+    drillFilter: safeFilter,
+    drillStreak: Math.max(0, Math.min(10000, Math.trunc(Number(state.drillStreak) || 0))),
+    drillIdx: Math.max(0, Math.min(10000, Math.trunc(Number(state.drillIdx) || 0))),
+    memoMasteredCsv: mapToCsv(state.memo.mastered, 16000),
+    memoStarredCsv: mapToCsv(state.memo.starred, 16000),
+    memoDailyDate: t,
+    memoDailyCount: Math.max(0, Math.min(5000, Math.trunc(Number(daily.count) || 0))),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+async function persistUserSyncNow() {
+  if (!isCloudEnabled || !db || !auth?.currentUser) return;
+  if (userSyncWriteTimer) {
+    clearTimeout(userSyncWriteTimer);
+    userSyncWriteTimer = null;
+  }
+  const uid = auth.currentUser.uid;
+  try {
+    await setDoc(doc(db, 'userSync', uid), buildUserSyncPayload(uid));
+  } catch (err) {
+    try {
+      handleFirestoreError(err, OperationType.WRITE, `userSync/${uid}`);
+    } catch {
+      // Non-fatal; localStorage copy remains intact
+    }
+  }
+}
+
+function scheduleUserSync(immediate = false) {
+  if (!isCloudEnabled || !db || !auth?.currentUser || !userSyncHydrated) return;
+  if (userSyncWriteTimer) {
+    clearTimeout(userSyncWriteTimer);
+    userSyncWriteTimer = null;
+  }
+  if (immediate) {
+    persistUserSyncNow();
+  } else {
+    userSyncWriteTimer = setTimeout(() => {
+      userSyncWriteTimer = null;
+      persistUserSyncNow();
+    }, 500);
+  }
+}
 
 function esc(s) {
   return String(s ?? '')
@@ -526,15 +626,37 @@ function teardownListeners() {
   unsubProgress?.();
   unsubMistakes?.();
   unsubAttempts?.();
+  unsubUserSync?.();
   unsubProgress = null;
   unsubMistakes = null;
   unsubAttempts = null;
+  unsubUserSync = null;
+  userSyncHydrated = false;
+  if (userSyncWriteTimer) {
+    clearTimeout(userSyncWriteTimer);
+    userSyncWriteTimer = null;
+  }
 }
 
 function attachUserListeners(user) {
   if (!isCloudEnabled || !db) return;
   teardownListeners();
   const uid = user.uid;
+
+  const prevUid = readLocalJson(LAST_UID_KEY, null);
+  if (prevUid && prevUid !== uid) {
+    state.drillMastered = {};
+    state.drillStreak = 0;
+    state.memo.mastered = {};
+    state.memo.starred = {};
+    state.memo.daily = { date: todayKey(), count: 0 };
+    saveDrillMastered({}, false);
+    saveMemoMastered({}, false);
+    saveMemoStarred({}, false);
+    writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+    writeLocalJson(LS_KEYS.drillSession, {});
+  }
+  writeLocalJson(LAST_UID_KEY, uid);
 
   unsubProgress = onSnapshot(
     doc(db, 'studyProgress', uid),
@@ -606,6 +728,91 @@ function attachUserListeners(user) {
       } catch {
         state.syncNotice = '读取历史模考记录失败，请稍后重试。';
         render();
+      }
+    }
+  );
+
+  unsubUserSync = onSnapshot(
+    doc(db, 'userSync', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        userSyncHydrated = true;
+        persistUserSyncNow();
+        return;
+      }
+      if (userSyncHydrated && snap.metadata?.hasPendingWrites) {
+        return;
+      }
+      const d = snap.data();
+      const cloudDrill = csvToMap(d.drillMasteredCsv);
+      const cloudMemo = csvToMap(d.memoMasteredCsv);
+      const cloudStar = csvToMap(d.memoStarredCsv);
+      const t = todayKey();
+      const cloudDailyCount = d.memoDailyDate === t ? Number(d.memoDailyCount || 0) : 0;
+
+      if (!userSyncHydrated) {
+        const localDrillCount = Object.keys(state.drillMastered).length;
+        const mergedDrill = { ...cloudDrill, ...state.drillMastered };
+        const mergedMemo = { ...cloudMemo, ...state.memo.mastered };
+        const mergedStar = { ...cloudStar, ...state.memo.starred };
+        const localDailyCount = state.memo.daily?.date === t ? Number(state.memo.daily.count || 0) : 0;
+        const mergedDailyCount = Math.max(cloudDailyCount, localDailyCount);
+
+        const localHasExtra =
+          Object.keys(mergedDrill).length > Object.keys(cloudDrill).length ||
+          Object.keys(mergedMemo).length > Object.keys(cloudMemo).length ||
+          Object.keys(mergedStar).length > Object.keys(cloudStar).length ||
+          mergedDailyCount > cloudDailyCount;
+
+        const cloudAddedDrill = Object.keys(mergedDrill).length > localDrillCount;
+        state.drillMastered = mergedDrill;
+        state.memo.mastered = mergedMemo;
+        state.memo.starred = mergedStar;
+        state.memo.daily = { date: t, count: mergedDailyCount };
+        state.memo.fcScopeKey = '';
+
+        saveDrillMastered(mergedDrill, false);
+        saveMemoMastered(mergedMemo, false);
+        saveMemoStarred(mergedStar, false);
+        writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+
+        if (localDrillCount === 0 && (Object.keys(cloudDrill).length > 0 || Number(d.drillStreak || 0) > 0)) {
+          if (['p1', 'p2', 'p3', 'p4'].includes(d.drillPart)) state.drillPart = d.drillPart;
+          if (typeof d.drillFilter === 'string' && d.drillFilter) state.drillFilter = d.drillFilter;
+          state.drillStreak = Math.max(state.drillStreak, Number(d.drillStreak || 0));
+          rebuildDrillQueue(true, false);
+        } else if (cloudAddedDrill && state.drillSelected === null && state.drillIdx === 0) {
+          rebuildDrillQueue(true, false);
+        }
+
+        userSyncHydrated = true;
+        if (localHasExtra) persistUserSyncNow();
+        render();
+      } else {
+        const prevDrillCount = Object.keys(state.drillMastered).length;
+        state.drillMastered = cloudDrill;
+        state.memo.mastered = cloudMemo;
+        state.memo.starred = cloudStar;
+        state.memo.daily = { date: t, count: cloudDailyCount };
+        state.drillStreak = Number(d.drillStreak || 0);
+        state.memo.fcScopeKey = '';
+
+        saveDrillMastered(cloudDrill, false);
+        saveMemoMastered(cloudMemo, false);
+        saveMemoStarred(cloudStar, false);
+        writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+
+        if (Object.keys(cloudDrill).length !== prevDrillCount && state.drillSelected === null) {
+          saveDrillSession(false);
+        }
+        render();
+      }
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, `userSync/${uid}`);
+      } catch {
+        // Non-fatal fallback to localStorage
       }
     }
   );
@@ -852,10 +1059,10 @@ function buildDynamicFilters() {
 
 const FILTERS = buildDynamicFilters();
 
-function rebuildDrillQueue(forceReshuffle = false) {
+function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
   cancelDrillAutoNext();
   if (state.drillPart === 'p4') {
-    saveDrillSession();
+    saveDrillSession(syncToCloud);
     return;
   }
   const validFilters = FILTERS[state.drillPart];
@@ -895,17 +1102,18 @@ function rebuildDrillQueue(forceReshuffle = false) {
     if (state.drillUnseenFirst) {
       const unseen = pool.filter((x) => !state.drillMastered[x.id]);
       const seen = pool.filter((x) => !!state.drillMastered[x.id]);
-      state.drillQueue = [...shuffle(unseen), ...shuffle(seen)];
+      state.drillQueue = [...shuffle(seen), ...shuffle(unseen)];
+      state.drillIdx = unseen.length ? seen.length : 0;
     } else {
       state.drillQueue = shuffle(pool);
+      state.drillIdx = 0;
     }
-    state.drillIdx = 0;
   }
 
   state.drillSelected = null;
   state.drillShowHint = false;
   state.drillShowZh = false;
-  saveDrillSession();
+  saveDrillSession(syncToCloud);
 }
 
 function advanceDrill(delta) {
@@ -928,7 +1136,7 @@ async function answerDrill(opt) {
   state.drillStreak = ok ? state.drillStreak + 1 : 0;
   if (ok) {
     state.drillMastered[q.id] = true;
-    writeLocalJson(LS_KEYS.drillMastered, state.drillMastered);
+    saveDrillMastered(state.drillMastered);
   }
   saveDrillSession();
   state.drillAutoNextPending = ok && state.drillAutoNext;
@@ -2314,7 +2522,7 @@ function handleFlashcardAction(act) {
       bumpMemoDailyCount(1);
     }
     state.memo.mastered[cur.id] = true;
-    writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
+    saveMemoMastered(state.memo.mastered);
     state.memo.fcSessionDone += 1;
     state.memo.fcFlipped = false;
     refreshMemoListInPlace();
@@ -2438,7 +2646,7 @@ function bindMemoListEvents() {
       const nextStar = !state.memo.starred[id];
       if (nextStar) state.memo.starred[id] = true;
       else delete state.memo.starred[id];
-      writeLocalJson(LS_KEYS.memoStarred, state.memo.starred);
+      saveMemoStarred(state.memo.starred);
 
       el.classList.toggle('btn-star', nextStar);
       el.textContent = nextStar ? '⭐' : '☆';
@@ -2488,7 +2696,7 @@ function bindMemoListEvents() {
       } else {
         delete state.memo.mastered[id];
       }
-      writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
+      saveMemoMastered(state.memo.mastered);
 
       const card = el.closest('[data-memo-card]');
       if (card && state.memo.filter === 'all') {
@@ -3029,7 +3237,7 @@ function bindEvents() {
     stopMemoAutoPlay();
     const items = getMemoScopedItems();
     items.forEach((it) => { delete state.memo.mastered[it.id]; });
-    writeLocalJson(LS_KEYS.memoMastered, state.memo.mastered);
+    saveMemoMastered(state.memo.mastered);
     state.memo.fcScopeKey = '';
     render();
   });

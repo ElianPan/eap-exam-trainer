@@ -152,6 +152,37 @@
         "p4Total",
         "updatedAt"
       ]
+    },
+    "UserSync": {
+      "title": "Cross-Device User Study Sync",
+      "description": "Owner-scoped drill mastery, drill position, and memorization checklist progress synced across devices",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "drillMasteredCsv": { "type": "string", "maxLength": 8000 },
+        "drillPart": { "type": "string", "pattern": "^p[1-4]$" },
+        "drillFilter": { "type": "string", "maxLength": 48 },
+        "drillStreak": { "type": "integer" },
+        "drillIdx": { "type": "integer" },
+        "memoMasteredCsv": { "type": "string", "maxLength": 16000 },
+        "memoStarredCsv": { "type": "string", "maxLength": 16000 },
+        "memoDailyDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "memoDailyCount": { "type": "integer" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": [
+        "ownerId",
+        "drillMasteredCsv",
+        "drillPart",
+        "drillFilter",
+        "drillStreak",
+        "drillIdx",
+        "memoMasteredCsv",
+        "memoStarredCsv",
+        "memoDailyDate",
+        "memoDailyCount",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -166,6 +197,10 @@
     "/studyProgress/{userId}": {
       "schema": "StudyProgress",
       "description": "Owner-scoped cumulative per-part drill accuracy totals"
+    },
+    "/userSync/{userId}": {
+      "schema": "UserSync",
+      "description": "Owner-scoped cross-device drill mastery, position, and memorization checklist state"
     }
   }
 }
