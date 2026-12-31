@@ -34,6 +34,11 @@
   ],
   "shortcuts": [
     {
+      "name": "5 分钟弱项微冲刺",
+      "short_name": "5分冲刺",
+      "url": "/?mode=sprint&source=pwa"
+    },
+    {
       "name": "专项刷题",
       "short_name": "刷题",
       "url": "/?mode=drill&source=pwa"

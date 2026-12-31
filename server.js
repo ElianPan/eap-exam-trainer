@@ -43,6 +43,18 @@ app.get('/healthz', (_req, res) => {
 
 app.post('/api/proficiency/analyze', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const safeMistakeTs = {};
+  if (body.mistakeTimestamps && typeof body.mistakeTimestamps === 'object' && !Array.isArray(body.mistakeTimestamps)) {
+    let n = 0;
+    for (const [k, v] of Object.entries(body.mistakeTimestamps)) {
+      if (n >= 1000) break;
+      const num = Number(v);
+      if (typeof k === 'string' && k.length <= 64 && Number.isFinite(num) && num > 0) {
+        safeMistakeTs[k] = Math.trunc(num);
+        n += 1;
+      }
+    }
+  }
   const safeInput = {
     progress: body.progress && typeof body.progress === 'object' ? body.progress : {},
     drillMasteredIds: Array.isArray(body.drillMasteredIds) ? body.drillMasteredIds.slice(0, 2000) : [],
@@ -52,6 +64,18 @@ app.post('/api/proficiency/analyze', (req, res) => {
     mistakes: Array.isArray(body.mistakes) ? body.mistakes.slice(0, 1000) : [],
     examAttempts: Array.isArray(body.examAttempts) ? body.examAttempts.slice(0, 50) : [],
     memoDailyCount: Number(body.memoDailyCount) || 0,
+    drillSrsDueCount: Math.max(0, Math.min(2000, Math.trunc(Number(body.drillSrsDueCount) || 0))),
+    p5ActiveIds: Array.isArray(body.p5ActiveIds) ? body.p5ActiveIds.slice(0, 500) : [],
+    p6ActiveIds: Array.isArray(body.p6ActiveIds) ? body.p6ActiveIds.slice(0, 200) : [],
+    daysToExam:
+      body.daysToExam !== undefined && body.daysToExam !== null && Number.isFinite(Number(body.daysToExam))
+        ? Math.max(0, Math.min(365, Math.trunc(Number(body.daysToExam))))
+        : undefined,
+    todayDoneCount: Math.max(0, Math.min(5000, Math.trunc(Number(body.todayDoneCount) || 0))),
+    mistakeTimestamps: safeMistakeTs,
+    examAttemptTimestamps: Array.isArray(body.examAttemptTimestamps)
+      ? body.examAttemptTimestamps.slice(0, 50).map((x) => Number(x) || 0)
+      : [],
   };
   const report = analyzeProficiency(safeInput, BANK_CATALOG);
   res.setHeader('Cache-Control', 'no-store');
