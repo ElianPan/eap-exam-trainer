@@ -2184,3 +2184,58 @@ body.one-screen-mode .dot-btn {
     font-size: 14.5px;
   }
 }
+
+/* ===================== PWA STANDALONE APP POLISH ===================== */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
+.btn,
+.tab-btn,
+.pill,
+.opt-btn,
+.dot-btn,
+.unit-tile {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.pwa-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.pwa-guide-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.pwa-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-weight: 600;
+}
+
+@media (display-mode: standalone) {
+  body {
+    overscroll-behavior: none;
+  }
+}
+

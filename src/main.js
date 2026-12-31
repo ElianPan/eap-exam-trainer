@@ -330,6 +330,31 @@ const INIT_MEMO_PREFS = loadMemoPrefs();
 const INIT_DRILL_PREFS = loadDrillPrefs();
 const INIT_DRILL_SESSION = loadDrillSession();
 
+function getInitialMode() {
+  try {
+    const m = new URLSearchParams(window.location.search).get('mode');
+    if (['drill', 'mock', 'memo', 'mistakes', 'stats'].includes(m)) return m;
+  } catch {}
+  return 'drill';
+}
+
+function detectPwaEnv() {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isStandalone =
+    (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)')?.matches) ||
+    (typeof navigator !== 'undefined' && navigator.standalone === true);
+  const isAppleMobile =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIOSChrome = /CriOS/i.test(ua);
+  const online = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  return { isStandalone, isAppleMobile, isIOSChrome, online };
+}
+
+const INIT_PWA_ENV = detectPwaEnv();
+let deferredInstallPrompt = null;
+let waitingSwWorker = null;
+
 // ===================== STATE =====================
 const state = {
   user: null,
@@ -338,7 +363,17 @@ const state = {
   syncNotice: null,
   theme: null, // null = system, 'light', 'dark'
 
-  mode: 'drill', // 'drill' | 'mock' | 'memo' | 'mistakes' | 'stats'
+  pwa: {
+    isStandalone: INIT_PWA_ENV.isStandalone,
+    isAppleMobile: INIT_PWA_ENV.isAppleMobile,
+    isIOSChrome: INIT_PWA_ENV.isIOSChrome,
+    online: INIT_PWA_ENV.online,
+    canNativeInstall: false,
+    showGuide: false,
+    updateReady: false,
+  },
+
+  mode: getInitialMode(), // 'drill' | 'mock' | 'memo' | 'mistakes' | 'stats'
 
   progress: isCloudEnabled ? emptyProgress() : readLocalJson(LS_KEYS.progress, emptyProgress()),
   mistakes: isCloudEnabled ? {} : readLocalJson(LS_KEYS.mistakes, {}),
@@ -1557,6 +1592,51 @@ function renderHeader() {
        </div>`
     : '';
 
+  const pwaInstallBtn =
+    !state.pwa.isStandalone && (state.pwa.canNativeInstall || state.pwa.isAppleMobile)
+      ? `<button class="btn btn-sm btn-soft" data-action="pwa-install" title="安装到手机/平板桌面，全屏离线像 App 一样使用" aria-label="添加到主屏幕">📲<span class="mobile-hide"> 装到桌面</span></button>`
+      : '';
+
+  const pwaGuideHtml = state.pwa.showGuide && !state.pwa.isStandalone
+    ? `<div class="pwa-guide-card" role="region" aria-label="添加到主屏幕指南">
+         <div class="row-between">
+           <strong>📲 添加到主屏幕 · 当独立 App 全屏离线使用</strong>
+           <button class="btn btn-sm" data-action="pwa-close-guide">收起</button>
+         </div>
+         <div class="pwa-guide-steps">
+           ${
+             state.pwa.isIOSChrome
+               ? `<span class="pwa-step-chip">① 点右上角地址栏「分享 ⎙」</span>
+                  <span class="pwa-step-chip">② 下滑选「添加到主屏幕」</span>
+                  <span class="pwa-step-chip">③ 点右上角「添加」完成</span>`
+               : `<span class="pwa-step-chip">① 点底部（iPad 右上角）「分享 ⎙」</span>
+                  <span class="pwa-step-chip">② 下滑选「添加到主屏幕」</span>
+                  <span class="pwa-step-chip">③ 点右上角「添加」完成</span>`
+           }
+         </div>
+         <div class="muted" style="font-size:12px;">
+           ${
+             state.pwa.isIOSChrome
+               ? '提示：添加到桌面后从主屏幕「EAP 刷题」图标打开，无浏览器地址栏、支持断网刷题（若 Chrome 未见该选项，用 Safari 打开执行同样步骤即可）。'
+               : `提示：添加后从桌面「EAP 刷题」图标进入，自动全屏无地址栏，全部 ${TOTAL_COUNT} 道题库与背诵清单均已离线缓存，没网也能刷。`
+           }
+         </div>
+       </div>`
+    : '';
+
+  const offlineHtml = !state.pwa.online
+    ? `<div class="alert-banner" role="status">
+         <span>📡 当前处于离线模式 · 全部题库与背诵清单均可照常使用${isCloudEnabled ? '，恢复联网后自动同步云端' : ''}。</span>
+       </div>`
+    : '';
+
+  const updateHtml = state.pwa.updateReady
+    ? `<div class="alert-banner" role="status">
+         <span>✨ 已检测到新版本并完成离线缓存，刷新即可生效。</span>
+         <button class="btn btn-primary btn-sm" data-action="pwa-apply-update">立即更新</button>
+       </div>`
+    : '';
+
   return `
     <header class="card stack">
       <div class="row-between header-top">
@@ -1570,11 +1650,15 @@ function renderHeader() {
         </div>
         <div class="row-gap" style="flex-wrap:nowrap;flex-shrink:0;">
           <span class="badge badge-muted mono mobile-only">${accStr}</span>
+          ${pwaInstallBtn}
           <button class="btn btn-sm" data-action="toggle-theme" aria-label="切换深浅色">${state.theme === 'dark' ? '浅色' : '深色'}</button>
           ${authBtn}
         </div>
       </div>
 
+      ${updateHtml}
+      ${offlineHtml}
+      ${pwaGuideHtml}
       ${noticeHtml}
       ${syncHtml}
 
@@ -3511,8 +3595,22 @@ function bindEvents() {
     el.addEventListener('click', () => {
       state.theme = state.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', state.theme);
+      syncThemeColorMeta();
       render();
     });
+  });
+
+  document.querySelectorAll('[data-action="pwa-install"]').forEach((el) => {
+    el.addEventListener('click', () => triggerPwaInstall());
+  });
+  document.querySelectorAll('[data-action="pwa-close-guide"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.pwa.showGuide = false;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-action="pwa-apply-update"]').forEach((el) => {
+    el.addEventListener('click', () => applyPwaUpdate());
   });
 
   document.querySelectorAll('[data-action="dismiss-sync"]').forEach((el) => {
@@ -4100,6 +4198,126 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+function syncThemeColorMeta() {
+  const meta = document.getElementById('theme-color-meta');
+  if (!meta) return;
+  const sysDark = window.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
+  const isDark = state.theme === 'dark' || (state.theme === null && sysDark);
+  meta.setAttribute('content', isDark ? '#0b1120' : '#f4f6fa');
+}
+
+async function triggerPwaInstall() {
+  if (deferredInstallPrompt) {
+    try {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        deferredInstallPrompt = null;
+        state.pwa.canNativeInstall = false;
+      }
+      render();
+    } catch {
+      state.pwa.showGuide = true;
+      render();
+    }
+    return;
+  }
+  state.pwa.showGuide = !state.pwa.showGuide;
+  render();
+}
+
+function applyPwaUpdate() {
+  if (waitingSwWorker) {
+    waitingSwWorker.postMessage({ type: 'SKIP_WAITING' });
+  } else {
+    window.location.reload();
+  }
+}
+
+function initPwa() {
+  syncThemeColorMeta();
+  window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', syncThemeColorMeta);
+  window.matchMedia?.('(display-mode: standalone)')?.addEventListener?.('change', (e) => {
+    state.pwa.isStandalone = e.matches || window.navigator.standalone === true;
+    if (state.pwa.isStandalone) state.pwa.showGuide = false;
+    render();
+  });
+
+  window.addEventListener('online', () => {
+    state.pwa.online = true;
+    render();
+  });
+  window.addEventListener('offline', () => {
+    state.pwa.online = false;
+    render();
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    state.pwa.canNativeInstall = true;
+    render();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    state.pwa.canNativeInstall = false;
+    state.pwa.isStandalone = true;
+    state.pwa.showGuide = false;
+    state.syncNotice = '✓ 已安装到桌面！下次直接点主屏幕图标即可全屏、离线刷题。';
+    render();
+  });
+
+  if (
+    'serviceWorker' in navigator &&
+    !import.meta.env?.DEV &&
+    (window.location.protocol === 'https:' || window.location.hostname === 'localhost')
+  ) {
+    let reloadingForUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloadingForUpdate) return;
+      reloadingForUpdate = true;
+      window.location.reload();
+    });
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then((reg) => {
+          const watchWaiting = (worker) => {
+            if (!worker) return;
+            waitingSwWorker = worker;
+            state.pwa.updateReady = true;
+            render();
+          };
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            watchWaiting(reg.waiting);
+          }
+          reg.addEventListener('updatefound', () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                watchWaiting(installing);
+              }
+            });
+          });
+          document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) reg.update().catch(() => {});
+          });
+        })
+        .catch(() => {
+          // Non-fatal; app works normally without SW
+        });
+    });
+  }
+}
+
 // Init
+initPwa();
 rebuildDrillQueue();
-render();
+if (state.mode === 'mock') {
+  initMockExam();
+} else {
+  render();
+}

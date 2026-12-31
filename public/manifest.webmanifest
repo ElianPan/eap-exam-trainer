@@ -1,0 +1,57 @@
+{
+  "id": "/?source=pwa",
+  "name": "EAP Exam Trainer · 学术英语刷题与模考",
+  "short_name": "EAP 刷题",
+  "description": "学术英语客观单选专项刷题、限时模考、防蒙对复测、后台智能熟练度分析与全卷背诵清单，支持 PWA 离线使用与跨设备同步。",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "lang": "zh-CN",
+  "background_color": "#f4f6fa",
+  "theme_color": "#2563eb",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "专项刷题",
+      "short_name": "刷题",
+      "url": "/?mode=drill&source=pwa"
+    },
+    {
+      "name": "70 分限时模考",
+      "short_name": "模考",
+      "url": "/?mode=mock&source=pwa"
+    },
+    {
+      "name": "直接开背清单",
+      "short_name": "开背",
+      "url": "/?mode=memo&source=pwa"
+    },
+    {
+      "name": "错题本与裸考复测",
+      "short_name": "复测",
+      "url": "/?mode=mistakes&source=pwa"
+    }
+  ]
+}
