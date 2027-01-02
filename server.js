@@ -31,6 +31,9 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '128kb' }));
 
 app.use((err, _req, res, next) => {
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    return res.status(413).json({ error: 'Payload too large' });
+  }
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON payload' });
   }
@@ -42,44 +45,55 @@ app.get('/healthz', (_req, res) => {
 });
 
 app.post('/api/proficiency/analyze', (req, res) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const safeMistakeTs = {};
-  if (body.mistakeTimestamps && typeof body.mistakeTimestamps === 'object' && !Array.isArray(body.mistakeTimestamps)) {
-    let n = 0;
-    for (const [k, v] of Object.entries(body.mistakeTimestamps)) {
-      if (n >= 1000) break;
-      const num = Number(v);
-      if (typeof k === 'string' && k.length <= 64 && Number.isFinite(num) && num > 0) {
-        safeMistakeTs[k] = Math.trunc(num);
-        n += 1;
+  try {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const safeMistakeTs = {};
+    if (body.mistakeTimestamps && typeof body.mistakeTimestamps === 'object' && !Array.isArray(body.mistakeTimestamps)) {
+      let n = 0;
+      for (const [k, v] of Object.entries(body.mistakeTimestamps)) {
+        if (n >= 1000) break;
+        const num = Number(v);
+        if (typeof k === 'string' && k.length <= 64 && Number.isFinite(num) && num > 0) {
+          safeMistakeTs[k] = Math.trunc(num);
+          n += 1;
+        }
       }
     }
+    const safeInput = {
+      progress:
+        body.progress && typeof body.progress === 'object' && !Array.isArray(body.progress) ? body.progress : {},
+      drillMasteredIds: Array.isArray(body.drillMasteredIds) ? body.drillMasteredIds.slice(0, 2000) : [],
+      drillUncertainIds: Array.isArray(body.drillUncertainIds) ? body.drillUncertainIds.slice(0, 2000) : [],
+      memoMasteredIds: Array.isArray(body.memoMasteredIds) ? body.memoMasteredIds.slice(0, 2000) : [],
+      memoStarredIds: Array.isArray(body.memoStarredIds) ? body.memoStarredIds.slice(0, 2000) : [],
+      mistakes: Array.isArray(body.mistakes)
+        ? body.mistakes.filter((m) => m && typeof m === 'object' && !Array.isArray(m)).slice(0, 1000)
+        : [],
+      examAttempts: Array.isArray(body.examAttempts)
+        ? body.examAttempts.filter((a) => a && typeof a === 'object' && !Array.isArray(a)).slice(0, 50)
+        : [],
+      memoDailyCount: Number.isFinite(Number(body.memoDailyCount)) ? Number(body.memoDailyCount) : 0,
+      drillSrsDueCount: Math.max(0, Math.min(2000, Math.trunc(Number(body.drillSrsDueCount) || 0))),
+      p5ActiveIds: Array.isArray(body.p5ActiveIds) ? body.p5ActiveIds.slice(0, 500) : [],
+      p6ActiveIds: Array.isArray(body.p6ActiveIds) ? body.p6ActiveIds.slice(0, 200) : [],
+      daysToExam:
+        body.daysToExam !== undefined && body.daysToExam !== null && Number.isFinite(Number(body.daysToExam))
+          ? Math.max(0, Math.min(365, Math.trunc(Number(body.daysToExam))))
+          : undefined,
+      todayDoneCount: Math.max(0, Math.min(5000, Math.trunc(Number(body.todayDoneCount) || 0))),
+      mistakeTimestamps: safeMistakeTs,
+      examAttemptTimestamps: Array.isArray(body.examAttemptTimestamps)
+        ? body.examAttemptTimestamps.slice(0, 50).map((x) => (Number.isFinite(Number(x)) ? Number(x) : 0))
+        : [],
+    };
+    const report = analyzeProficiency(safeInput, BANK_CATALOG);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ ...report, engine: 'server' });
+  } catch (err) {
+    console.error('[api/proficiency/analyze] error:', err);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(500).json({ error: 'Failed to analyze proficiency' });
   }
-  const safeInput = {
-    progress: body.progress && typeof body.progress === 'object' ? body.progress : {},
-    drillMasteredIds: Array.isArray(body.drillMasteredIds) ? body.drillMasteredIds.slice(0, 2000) : [],
-    drillUncertainIds: Array.isArray(body.drillUncertainIds) ? body.drillUncertainIds.slice(0, 2000) : [],
-    memoMasteredIds: Array.isArray(body.memoMasteredIds) ? body.memoMasteredIds.slice(0, 2000) : [],
-    memoStarredIds: Array.isArray(body.memoStarredIds) ? body.memoStarredIds.slice(0, 2000) : [],
-    mistakes: Array.isArray(body.mistakes) ? body.mistakes.slice(0, 1000) : [],
-    examAttempts: Array.isArray(body.examAttempts) ? body.examAttempts.slice(0, 50) : [],
-    memoDailyCount: Number(body.memoDailyCount) || 0,
-    drillSrsDueCount: Math.max(0, Math.min(2000, Math.trunc(Number(body.drillSrsDueCount) || 0))),
-    p5ActiveIds: Array.isArray(body.p5ActiveIds) ? body.p5ActiveIds.slice(0, 500) : [],
-    p6ActiveIds: Array.isArray(body.p6ActiveIds) ? body.p6ActiveIds.slice(0, 200) : [],
-    daysToExam:
-      body.daysToExam !== undefined && body.daysToExam !== null && Number.isFinite(Number(body.daysToExam))
-        ? Math.max(0, Math.min(365, Math.trunc(Number(body.daysToExam))))
-        : undefined,
-    todayDoneCount: Math.max(0, Math.min(5000, Math.trunc(Number(body.todayDoneCount) || 0))),
-    mistakeTimestamps: safeMistakeTs,
-    examAttemptTimestamps: Array.isArray(body.examAttemptTimestamps)
-      ? body.examAttemptTimestamps.slice(0, 50).map((x) => Number(x) || 0)
-      : [],
-  };
-  const report = analyzeProficiency(safeInput, BANK_CATALOG);
-  res.setHeader('Cache-Control', 'no-store');
-  res.status(200).json({ ...report, engine: 'server' });
 });
 
 app.use('/api', (_req, res) => {
@@ -105,6 +119,12 @@ app.use(
     },
   })
 );
+
+// Prevent stale hashed asset or icon requests from falling through to SPA index.html (which would poison SW cache)
+app.use(['/assets', '/icons'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(404).type('text/plain').send('Not found');
+});
 
 app.get('*', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');

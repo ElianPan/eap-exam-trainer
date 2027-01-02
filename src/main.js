@@ -1,13 +1,20 @@
 import './styles.css';
 import BANK from './data/objective_bank.json';
 import MEMO from './data/memorization_list.json';
-import { analyzeProficiency, buildBankIndex } from '../lib/proficiency.js';
+import { analyzeProficiency, buildBankIndex, normalizeP4ImrdBucket } from '../lib/proficiency.js';
 import {
   buildPart5PivotCloze,
+  extractPart5StructureMove,
+  highlightPart5SourceHtml,
   lintParaphrase,
   pairPart6WithPassages,
   buildPart6TemplateCloze,
   lintSummary,
+  getPart6AssemblerData,
+  assemblePart6Draft,
+  PART5_6_FORMULA_CARD,
+  P5_INSERT_CHIPS,
+  P6_INSERT_CHIPS,
 } from './modules/subjective_workbench.js';
 import {
   encodeSrsSyncCsv,
@@ -20,8 +27,23 @@ import {
   getTwinBaseKey,
   buildStratifiedMockQuestions,
   computeCountdownPlan,
+  compute40hRescueMilestones,
   buildMicroSprintQueue,
 } from './modules/srs_sprint.js';
+import {
+  buildVocabMemoryIndex,
+  getOptionPostMeta,
+  getWrongPickDiff,
+  getLookalikeTwinChips,
+  getMnemonicHook,
+  formatPromptEnhanced,
+  getCollocSummary,
+  getRevealSpeechText,
+  highlightReadingSignals,
+  highlightExtremeOptionWords,
+  computeContagionAndCore48h,
+  playUiSound,
+} from './modules/vocab_memory.js';
 import {
   isCloudEnabled,
   auth,
@@ -44,47 +66,7 @@ import {
   serverTimestamp,
 } from './firebase.js';
 
-// ===================== BANK & MEMO METADATA =====================
-const P1_COUNT = BANK.part1.length;
-const P2_COUNT = BANK.part2.length;
-const P3_COUNT = BANK.part3.length;
-const P4_PASSAGE_COUNT = BANK.part4.length;
-const P4_COUNT = BANK.part4.reduce((acc, p) => acc + p.questions.length, 0);
-const TOTAL_COUNT = P1_COUNT + P2_COUNT + P3_COUNT + P4_COUNT;
-
-const MEMO_ALL_ITEMS = MEMO.sections.flatMap((sec) =>
-  sec.groups.flatMap((grp) =>
-    grp.items.map((item) => ({
-      ...item,
-      _secId: sec.id,
-      _secLabel: sec.shortLabel,
-      _grpId: grp.id,
-      _grpTitle: grp.title,
-    }))
-  )
-);
-const MEMO_STUDY_ITEMS = MEMO_ALL_ITEMS.filter((it) => it._secId !== 'order' && it._grpId !== 'g_order');
-const MEMO_BY_ID = Object.fromEntries(MEMO_ALL_ITEMS.map((it) => [it.id, it]));
-const MEMO_TOTAL = MEMO_STUDY_ITEMS.length;
-const BANK_CATALOG = buildBankIndex(BANK, MEMO);
-const MIRRORED_MEMO_ID_SET = new Set(
-  Object.values(BANK_CATALOG.drillToMemo || {}).flat().filter(Boolean)
-);
-const NON_MIRRORED_MEMO_ITEMS = MEMO_STUDY_ITEMS.filter((it) => !MIRRORED_MEMO_ID_SET.has(it.id));
-
-const PART5_SENTENCES =
-  MEMO.sections
-    .find((s) => s.id === 'part5')
-    ?.groups.find((g) => g.id === 'g_p5_sent' || g.id === 'g_p5_ex')
-    ?.items ||
-  MEMO.sections
-    .find((s) => s.id === 'part5')
-    ?.groups.flatMap((g) => g.items)
-    .filter((it) => /^m_p5_q/i.test(it.id)) ||
-  [];
-const PART6_PAIRED = pairPart6WithPassages(MEMO.sections, BANK.part4);
-
-// ===================== LOCAL STORAGE FALLBACK =====================
+// ===================== LOCAL STORAGE FALLBACK & KEYS =====================
 const LS_KEYS = {
   progress: 'eap_trainer_v1_progress',
   mistakes: 'eap_trainer_v1_mistakes',
@@ -101,7 +83,66 @@ const LS_KEYS = {
   subjActive: 'eap_subj_active_v1',
   dailyAll: 'eap_daily_all_v1',
   localMistakes: 'eap_local_mistakes_v1',
+  theme: 'eap_theme_v1',
+  syncDirty: 'eap_sync_dirty_v1',
+  wbDrafts: 'eap_wb_drafts_v1',
 };
+
+const MEMO_LS_KEY = LS_KEYS.memoMastered;
+const MEMO_STAR_KEY = LS_KEYS.memoStarred;
+const MEMO_DAILY_KEY = LS_KEYS.memoDaily;
+const MEMO_PREFS_KEY = LS_KEYS.memoPrefs;
+const DRILL_MASTERED_KEY = LS_KEYS.drillMastered;
+const DRILL_UNCERTAIN_KEY = LS_KEYS.drillUncertain;
+const DRILL_SRS_KEY = LS_KEYS.drillSrs;
+const DRILL_PREFS_KEY = LS_KEYS.drillPrefs;
+const DRILL_SESSION_KEY = LS_KEYS.drillSession;
+const SUBJ_ACTIVE_KEY = LS_KEYS.subjActive;
+const DAILY_ALL_KEY = LS_KEYS.dailyAll;
+const LOCAL_MISTAKES_KEY = LS_KEYS.localMistakes;
+const THEME_KEY = LS_KEYS.theme;
+const LOCAL_SYNC_DIRTY_KEY = LS_KEYS.syncDirty;
+const WB_DRAFTS_KEY = LS_KEYS.wbDrafts;
+
+// ===================== BANK & MEMO METADATA =====================
+const MEMO_ALL_ITEMS = MEMO.sections.flatMap((sec) =>
+  sec.groups.flatMap((grp) =>
+    grp.items.map((item) => ({
+      ...item,
+      _secId: sec.id,
+      _secLabel: sec.shortLabel,
+      _grpId: grp.id,
+      _grpTitle: grp.title,
+    }))
+  )
+);
+const MEMO_STUDY_ITEMS = MEMO_ALL_ITEMS.filter((it) => it._secId !== 'order' && it._grpId !== 'g_order');
+const MEMO_BY_ID = Object.fromEntries(MEMO_ALL_ITEMS.map((it) => [it.id, it]));
+const MEMO_TOTAL = MEMO_STUDY_ITEMS.length;
+const P1_COUNT = BANK.part1.length;
+const P2_COUNT = BANK.part2.length;
+const P3_COUNT = BANK.part3.length;
+const P4_PASSAGE_COUNT = BANK.part4.length;
+const P4_COUNT = BANK.part4.reduce((acc, p) => acc + p.questions.length, 0);
+const TOTAL_COUNT = P1_COUNT + P2_COUNT + P3_COUNT + P4_COUNT;
+const BANK_CATALOG = buildBankIndex(BANK, MEMO);
+const VOCAB_MEM = buildVocabMemoryIndex(BANK, MEMO);
+const MIRRORED_MEMO_ID_SET = new Set(
+  Object.values(BANK_CATALOG.drillToMemo || {}).flat().filter(Boolean)
+);
+const NON_MIRRORED_MEMO_ITEMS = MEMO_STUDY_ITEMS.filter((it) => !MIRRORED_MEMO_ID_SET.has(it.id));
+
+const PART5_SENTENCES =
+  MEMO.sections
+    .find((s) => s.id === 'part5')
+    ?.groups.find((g) => g.id === 'g_p5_sent' || g.id === 'g_p5_ex')
+    ?.items ||
+  MEMO.sections
+    .find((s) => s.id === 'part5')
+    ?.groups.flatMap((g) => g.items)
+    .filter((it) => /^m_p5_q/i.test(it.id)) ||
+  [];
+const PART6_PAIRED = pairPart6WithPassages(MEMO.sections, BANK.part4);
 
 function emptyProgress() {
   return {
@@ -129,8 +170,56 @@ function writeLocalJson(key, val) {
   }
 }
 
+const readStorageJson = readLocalJson;
+const writeStorageJson = writeLocalJson;
+
 function canPersistPersonalData() {
   return !isCloudEnabled || !!auth?.currentUser;
+}
+
+function loadTheme() {
+  try {
+    const raw = window.localStorage.getItem(THEME_KEY);
+    if (raw === 'dark' || raw === 'light') return raw;
+  } catch {}
+  return null;
+}
+
+function saveTheme(theme) {
+  try {
+    if (theme === 'dark' || theme === 'light') window.localStorage.setItem(THEME_KEY, theme);
+    else window.localStorage.removeItem(THEME_KEY);
+  } catch {}
+}
+
+function isEffectiveDark() {
+  const sysDark = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
+  return state.theme === 'dark' || (state.theme === null && sysDark);
+}
+
+let localSyncDirty = Boolean(readLocalJson(LOCAL_SYNC_DIRTY_KEY, false));
+
+function setLocalSyncDirty(dirty) {
+  const next = Boolean(dirty);
+  if (localSyncDirty !== next) {
+    localSyncDirty = next;
+    writeLocalJson(LOCAL_SYNC_DIRTY_KEY, next);
+  }
+}
+
+function loadWbDrafts() {
+  const raw = readLocalJson(WB_DRAFTS_KEY, null);
+  return {
+    p5: raw?.p5 && typeof raw.p5 === 'object' ? raw.p5 : {},
+    p6: raw?.p6 && typeof raw.p6 === 'object' ? raw.p6 : {},
+  };
+}
+
+function saveWbDrafts() {
+  writeLocalJson(WB_DRAFTS_KEY, {
+    p5: state.memo?.wbP5Drafts || {},
+    p6: state.memo?.wbP6Drafts || {},
+  });
 }
 
 function todayKey() {
@@ -139,53 +228,68 @@ function todayKey() {
 }
 
 function loadMemoMastered() {
-  return readLocalJson(LS_KEYS.memoMastered, {});
+  return readStorageJson(MEMO_LS_KEY, {});
 }
 
 function saveMemoMastered(map, sync = true) {
-  writeLocalJson(LS_KEYS.memoMastered, map);
-  if (sync) scheduleUserSync(true);
+  writeStorageJson(MEMO_LS_KEY, map);
+  if (sync) {
+    setLocalSyncDirty(true);
+    scheduleUserSync(true);
+  }
 }
 
 function loadMemoStarred() {
-  return readLocalJson(LS_KEYS.memoStarred, {});
+  return readStorageJson(MEMO_STAR_KEY, {});
 }
 
 function saveMemoStarred(map, sync = true) {
-  writeLocalJson(LS_KEYS.memoStarred, map);
-  if (sync) scheduleUserSync(true);
+  writeStorageJson(MEMO_STAR_KEY, map);
+  if (sync) {
+    setLocalSyncDirty(true);
+    scheduleUserSync(true);
+  }
 }
 
 function loadDrillMastered() {
-  return readLocalJson(LS_KEYS.drillMastered, {});
+  return readStorageJson(DRILL_MASTERED_KEY, {});
 }
 
 function saveDrillMastered(map, sync = true) {
-  writeLocalJson(LS_KEYS.drillMastered, map);
-  if (sync) scheduleUserSync(true);
+  writeStorageJson(DRILL_MASTERED_KEY, map);
+  if (sync) {
+    setLocalSyncDirty(true);
+    scheduleUserSync(true);
+  }
 }
 
 function loadDrillUncertain() {
-  return readLocalJson(LS_KEYS.drillUncertain, {});
+  return readStorageJson(DRILL_UNCERTAIN_KEY, {});
 }
 
 function saveDrillUncertain(map, sync = true) {
-  writeLocalJson(LS_KEYS.drillUncertain, map);
-  if (sync) scheduleUserSync(true);
+  writeStorageJson(DRILL_UNCERTAIN_KEY, map);
+  if (sync) {
+    setLocalSyncDirty(true);
+    scheduleUserSync(true);
+  }
 }
 
 function loadDrillSrsMeta() {
-  const raw = readLocalJson(LS_KEYS.drillSrs, {});
+  const raw = readStorageJson(DRILL_SRS_KEY, {});
   return raw && typeof raw === 'object' ? raw : {};
 }
 
 function saveDrillSrsMeta(map, sync = true) {
-  writeLocalJson(LS_KEYS.drillSrs, map);
-  if (sync) scheduleUserSync(true);
+  writeStorageJson(DRILL_SRS_KEY, map);
+  if (sync) {
+    setLocalSyncDirty(true);
+    scheduleUserSync(true);
+  }
 }
 
 function loadSubjActive() {
-  const raw = readLocalJson(LS_KEYS.subjActive, null);
+  const raw = readStorageJson(SUBJ_ACTIVE_KEY, null);
   return {
     p5: raw?.p5 && typeof raw.p5 === 'object' ? raw.p5 : {},
     p6: raw?.p6 && typeof raw.p6 === 'object' ? raw.p6 : {},
@@ -193,25 +297,28 @@ function loadSubjActive() {
 }
 
 function saveSubjActive(obj, sync = true) {
-  writeLocalJson(LS_KEYS.subjActive, {
+  writeStorageJson(SUBJ_ACTIVE_KEY, {
     p5: obj?.p5 || {},
     p6: obj?.p6 || {},
   });
-  if (sync) scheduleUserSync(true);
+  if (sync) {
+    setLocalSyncDirty(true);
+    scheduleUserSync(true);
+  }
 }
 
 function loadLocalMistakes() {
-  const raw = readLocalJson(LS_KEYS.localMistakes, {});
+  const raw = readStorageJson(LOCAL_MISTAKES_KEY, {});
   return raw && typeof raw === 'object' ? raw : {};
 }
 
 function saveLocalMistakes(map) {
-  writeLocalJson(LS_KEYS.localMistakes, map || {});
+  writeStorageJson(LOCAL_MISTAKES_KEY, map || {});
 }
 
 function loadDailyAll() {
-  const saved = readLocalJson(LS_KEYS.dailyAll, null);
-  const memoSaved = readLocalJson(LS_KEYS.memoDaily, null);
+  const saved = readStorageJson(DAILY_ALL_KEY, null);
+  const memoSaved = readStorageJson(MEMO_DAILY_KEY, null);
   const t = todayKey();
   const base = saved && saved.date === t && typeof saved.count === 'number' ? saved.count : 0;
   const memoBase = memoSaved && memoSaved.date === t && typeof memoSaved.count === 'number' ? memoSaved.count : 0;
@@ -224,26 +331,46 @@ function bumpDailyAll(delta = 1) {
     state.dailyAll = { date: t, count: 0 };
   }
   state.dailyAll.count = Math.max(0, state.dailyAll.count + delta);
-  writeLocalJson(LS_KEYS.dailyAll, state.dailyAll);
+  writeStorageJson(DAILY_ALL_KEY, state.dailyAll);
 }
 
 function loadDrillPrefs() {
-  const raw = readLocalJson(LS_KEYS.drillPrefs, {});
+  const raw = readStorageJson(DRILL_PREFS_KEY, {});
   return {
     autoNext: !!raw.autoNext,
     unseenFirst: raw.unseenFirst !== false,
+    soundFx: !!raw.soundFx,
+    drillAutoSpeak: !!raw.drillAutoSpeak,
+    sprintCore48hOnly: !!raw.sprintCore48hOnly,
   };
 }
 
 function saveDrillPrefs() {
-  writeLocalJson(LS_KEYS.drillPrefs, {
+  writeStorageJson(DRILL_PREFS_KEY, {
     autoNext: !!state.drillAutoNext,
     unseenFirst: !!state.drillUnseenFirst,
+    soundFx: !!state.soundFx,
+    drillAutoSpeak: !!state.drillAutoSpeak,
+    sprintCore48hOnly: !!state.sprintCore48hOnly,
   });
 }
 
+function fx(kind) {
+  if (state?.soundFx) playUiSound(kind);
+}
+
+function maybeAutoSpeakReveal(q) {
+  if (!state?.drillAutoSpeak || !q) return;
+  const txt = getRevealSpeechText(q);
+  if (txt) speakEnglish(txt);
+}
+
+function getAutoNextDelayMs() {
+  return state?.drillAutoSpeak ? 1350 : 650;
+}
+
 function loadDrillSession() {
-  const raw = readLocalJson(LS_KEYS.drillSession, {});
+  const raw = readStorageJson(DRILL_SESSION_KEY, {});
   const validPart = ['p1', 'p2', 'p3', 'p4'].includes(raw.part) ? raw.part : 'p1';
   return {
     part: validPart,
@@ -270,7 +397,7 @@ function saveDrillSession(sync = true) {
       idx: persistIdx,
     };
   }
-  writeLocalJson(LS_KEYS.drillSession, {
+  writeStorageJson(DRILL_SESSION_KEY, {
     part: state.drillPart,
     filter: state.drillFilter,
     streak: state.drillStreak,
@@ -280,7 +407,7 @@ function saveDrillSession(sync = true) {
 }
 
 function loadMemoDaily() {
-  const saved = readLocalJson(LS_KEYS.memoDaily, null);
+  const saved = readStorageJson(MEMO_DAILY_KEY, null);
   const t = todayKey();
   if (saved && saved.date === t && typeof saved.count === 'number') return saved;
   return { date: t, count: 0 };
@@ -292,12 +419,12 @@ function bumpMemoDailyCount(delta = 1) {
     state.memo.daily = { date: t, count: 0 };
   }
   state.memo.daily.count = Math.max(0, state.memo.daily.count + delta);
-  writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+  writeStorageJson(MEMO_DAILY_KEY, state.memo.daily);
   if (delta > 0) bumpDailyAll(delta);
 }
 
 function loadMemoPrefs() {
-  const raw = readLocalJson(LS_KEYS.memoPrefs, {});
+  const raw = readStorageJson(MEMO_PREFS_KEY, {});
   const validSec = raw.secId === '__starred__' || MEMO.sections.some((s) => s.id === raw.secId);
   const validView = ['list', 'card', 'workbench'].includes(raw.viewMode) ? raw.viewMode : 'list';
   return {
@@ -315,7 +442,7 @@ function loadMemoPrefs() {
 
 function saveMemoPrefs() {
   const m = state.memo;
-  writeLocalJson(LS_KEYS.memoPrefs, {
+  writeStorageJson(MEMO_PREFS_KEY, {
     secId: m.secId,
     grpId: m.grpId,
     viewMode: m.viewMode,
@@ -454,30 +581,48 @@ function extractEnglishForSpeech(item) {
   return cleanEnglishSpeechChunk(item.front);
 }
 
+let activeUtterance = null;
+let activeSpeakTimer = null;
+
 function speakEnglish(text, onDone = null) {
   if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
     if (onDone) setTimeout(onDone, 900);
     return;
   }
   try {
+    if (activeSpeakTimer) {
+      clearTimeout(activeSpeakTimer);
+      activeSpeakTimer = null;
+    }
+    activeUtterance = null;
+    if (window.speechSynthesis.paused) {
+      try { window.speechSynthesis.resume(); } catch {}
+    }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
+    const rate = Math.max(0.5, Number(state.memo?.speechRate || 0.95));
     utter.lang = 'en-US';
-    utter.rate = state.memo?.speechRate || 0.95;
+    utter.rate = rate;
+    activeUtterance = utter;
+
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
+      if (activeSpeakTimer) {
+        clearTimeout(activeSpeakTimer);
+        activeSpeakTimer = null;
+      }
+      if (activeUtterance === utter) activeUtterance = null;
       if (onDone) onDone();
     };
-    if (onDone) {
-      utter.onend = finish;
-      utter.onerror = finish;
-      const estMs = Math.min(24000, Math.max(2500, text.length * 95));
-      setTimeout(finish, estMs);
-    }
+    utter.onend = finish;
+    utter.onerror = finish;
+    const estMs = Math.min(90000, Math.max(2500, Math.round((String(text).length * 95) / rate)));
+    activeSpeakTimer = setTimeout(finish, estMs);
     window.speechSynthesis.speak(utter);
   } catch {
+    activeUtterance = null;
     if (onDone) setTimeout(onDone, 900);
   }
 }
@@ -491,6 +636,7 @@ let mockConfirmTimer = null;
 let confirmGuardTimer = null;
 let fcUndoTimer = null;
 let wbP6TimerId = null;
+let readingTimerId = null;
 
 async function acquireMemoWakeLock() {
   if (typeof navigator === 'undefined' || !navigator.wakeLock?.request) return;
@@ -515,8 +661,17 @@ function releaseMemoWakeLock() {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state?.memo?.fcAutoPlay) {
-      acquireMemoWakeLock();
+    if (!document.hidden) {
+      if (state?.memo?.fcAutoPlay) {
+        acquireMemoWakeLock();
+      }
+      // Fix #39#15: prevent false 'hesitant' penalty after returning from phone lock / background tab
+      if (state?.mode === 'drill' && state.drillPart !== 'p4' && state.drillSelected === null) {
+        state.drillQuestionShownAt = Date.now();
+      }
+      if (state?.mode === 'sprint' && !state.sprint?.finished && state.sprint?.selected === null) {
+        state.sprint.questionShownAt = Date.now();
+      }
     }
   });
 }
@@ -575,6 +730,27 @@ function stopWbP6Timer() {
   if (state?.memo) state.memo.wbP6TimerRunning = false;
 }
 
+function stopReadingTimer() {
+  if (readingTimerId) {
+    clearInterval(readingTimerId);
+    readingTimerId = null;
+  }
+  if (state) state.readingTimerRunning = false;
+}
+
+function stopMockTimer() {
+  if (state?.mock?.timerId) {
+    clearInterval(state.mock.timerId);
+    state.mock.timerId = null;
+  }
+}
+
+function pauseMockIfLeaving(nextMode) {
+  if (nextMode !== 'mock' && state?.mock?.running) {
+    state.mock.running = false;
+  }
+}
+
 function stopMemoAutoPlay() {
   memoAutoPlayRunId += 1;
   if (memoAutoPlayTimer) {
@@ -591,6 +767,7 @@ function stopMemoAutoPlay() {
 const INIT_MEMO_PREFS = loadMemoPrefs();
 const INIT_DRILL_PREFS = loadDrillPrefs();
 const INIT_DRILL_SESSION = loadDrillSession();
+const INIT_WB_DRAFTS = loadWbDrafts();
 
 function getInitialMode() {
   try {
@@ -623,8 +800,12 @@ const state = {
   authReady: !isCloudEnabled,
   authNotice: null, // { type: 'warn' | 'err', text, showStandaloneLink }
   syncNotice: null,
-  theme: null, // null = system, 'light', 'dark'
+  theme: loadTheme(), // null = system, 'light', 'dark'
   confirmGuardKey: '',
+  consoleOpen: false,
+  soundFx: INIT_DRILL_PREFS.soundFx,
+  drillAutoSpeak: INIT_DRILL_PREFS.drillAutoSpeak,
+  sprintCore48hOnly: INIT_DRILL_PREFS.sprintCore48hOnly,
 
   pwa: {
     isStandalone: INIT_PWA_ENV.isStandalone,
@@ -638,9 +819,9 @@ const state = {
 
   mode: getInitialMode(), // 'drill' | 'mock' | 'memo' | 'mistakes' | 'stats' | 'sprint'
 
-  // Cloud-synced user records (or localStorage fallback when Firebase config is absent)
+  // User records (cloud Firestore when isCloudEnabled, otherwise localStorage)
   progress: isCloudEnabled ? emptyProgress() : readLocalJson(LS_KEYS.progress, emptyProgress()),
-  mistakes: isCloudEnabled ? {} : readLocalJson(LS_KEYS.mistakes, {}),
+  mistakes: isCloudEnabled ? {} : readLocalJson(LS_KEYS.mistakes, {}), // questionId -> { docId, ...fields }
   localMistakes: loadLocalMistakes(), // offline / guest fallback mistakes
   stubbornPassOnce: {}, // questionId -> true (1st cold pass for wrongCount >= 2)
   examAttempts: isCloudEnabled ? [] : readLocalJson(LS_KEYS.attempts, []),
@@ -669,6 +850,7 @@ const state = {
   drillLastResponseMs: 0,
   drillLastOutcome: null, // 'mastered' | 'graduated' | 'requeue-pass' | 'hesitant' | 'hint-uncertain' | 'manual-uncertain' | 'wrong' | null
   drillRequeueCurrent: false,
+  drillEliminated: {}, // opt -> true (ephemeral per current question)
   proficiency: {
     report: null,
     signature: '',
@@ -681,12 +863,20 @@ const state = {
   readingIdx: 0,
   readingShowPassageMobile: true,
   readingShowZh: false,
+  readingShowSignals: false,
   readingEvidencePara: -1,
   readingAnswers: {},
   readingRevealedZh: {},
+  readingUsedZh: {}, // qid -> true if zh was active pre-answer
   readingOptionOrder: {}, // qid -> shuffled string[]
   readingUsedLocator: {}, // qid -> true if locator clicked pre-answer
+  readingEliminated: {}, // qid -> { [opt]: true }
   readingFocusQi: 0,
+  readingLastAnsweredQid: '',
+  readingTimerSecs: 10 * 60,
+  readingTimerRunning: false,
+  readingPassageOpenedAt: Date.now(),
+  readingPassageFinishedAt: 0,
 
   // 70-point timed mock exam state
   mock: {
@@ -696,13 +886,17 @@ const state = {
     weakWeighted: false,
     answers: {},
     flags: {},
+    eliminated: {}, // idx -> { [opt]: true }
     idx: 0,
     submitted: false,
     confirmSubmit: false,
     savedToCloud: false,
+    savingToCloud: false,
     showPassage: true,
     highlightPara: -1,
     showPassageZh: false,
+    showSignals: false,
+    mobileNavOpen: false,
     secsLeft: 65 * 60,
     running: false,
     timerId: null,
@@ -716,24 +910,35 @@ const state = {
     queue: [],
     idx: 0,
     selected: null,
+    answers: {}, // idx -> chosen opt (read-only on prev review)
+    statuses: {}, // idx -> feedback headline
+    eliminated: {}, // idx -> { [opt]: true }
     showZh: false,
     usedHint: false,
     showPassage: true,
+    showPassageZh: false,
+    highlightPara: -1,
     lastStatus: '',
   },
   mistakesCompactMode: false,
   mistakesOpenRows: {},
   mistakesShowAllUncertain: false,
+  mistakesPartFilter: 'all', // 'all' | 'p1' | 'p2' | 'p3' | 'p4'
+  mistakesStubbornOnly: false,
 
   // 5-min 15-Q Weak-Mix Micro-Sprint state
   sprint: {
     queue: [],
     idx: 0,
     selected: null,
+    answers: {}, // idx -> chosen opt (read-only on prev review)
+    outcomes: {}, // idx -> lastOutcome
+    eliminated: {}, // idx -> { [opt]: true }
     showZh: false,
     showHint: false,
     usedHint: false,
     startedAt: 0,
+    finishedAt: 0,
     questionShownAt: 0,
     correctCount: 0,
     wrongCount: 0,
@@ -766,25 +971,30 @@ const state = {
     fcScopeKey: '',
     fcLastUndo: null, // { queueSnapshot, itemId, prevMastered, prevSessionDone, prevDailyCount, actionLabel }
     // Subjective Workbench sub-state
-    wbTab: INIT_MEMO_PREFS.secId === 'part6' ? 'p6' : 'p5', // 'p5' | 'p6'
+    wbTab: INIT_MEMO_PREFS.secId === 'part6' ? 'p6' : 'p5', // 'p5' | 'p6' | 'formula'
     wbP5Mode: 'cloze', // 'cloze' | 'rewrite'
     wbP5Idx: 0,
+    wbP5UnfinishedOnly: false,
     wbP5Blanks: {}, // blankIdx -> { chosen, ok }
     wbP5ActiveBlank: 0,
+    wbP5MoveAnswered: {}, // itemId -> { chosen, ok }
     wbP5ShowSwapHints: false,
-    wbP5Drafts: {}, // itemId -> string
+    wbP5Drafts: { ...INIT_WB_DRAFTS.p5 }, // itemId -> string (persisted)
     wbP5ShowModel: {}, // itemId -> boolean
-    wbP6SubMode: 'tpl', // 'tpl' | 'essay'
+    wbP6SubMode: 'tpl', // 'tpl' | 'asm' | 'essay'
     wbP6TplIdx: 0,
     wbP6TplLevel: 1, // 1 | 2 | 3
     wbP6TplRevealed: {}, // blankIdx -> true
     wbP6EssayIdx: 0,
+    wbP6AsmSelections: {}, // essayId -> { [slotKey]: choiceId }
+    wbP6AsmShowSource: false,
     wbP6ShowPassageZh: false,
     wbP6ShowVerbs: false,
-    wbP6Drafts: {}, // essayId -> string
+    wbP6Drafts: { ...INIT_WB_DRAFTS.p6 }, // essayId -> string (persisted)
     wbP6ShowModel: {}, // essayId -> boolean
     wbP6TimerSecs: 15 * 60,
     wbP6TimerRunning: false,
+    wbFormulaMasked: false,
   },
 };
 
@@ -794,6 +1004,12 @@ let unsubAttempts = null;
 let unsubUserSync = null;
 let userSyncHydrated = false;
 let userSyncWriteTimer = null;
+let lastSyncedPayloadSig = '';
+let progressHydrated = false;
+let pendingProgressDeltas = null;
+let progressWriteInFlight = 0;
+let mistakesHydrated = false;
+let flushingLocalMistakes = false;
 
 const LAST_UID_KEY = 'eap_last_uid_v1';
 const VALID_ID_RE = /^[a-zA-Z0-9_-]+$/;
@@ -850,12 +1066,27 @@ function decodeMemoSyncCsv(csv) {
       const id = token.slice(2);
       if (!id || !VALID_ID_RE.test(id)) return;
       if (P5_ID_SET.has(id) || id.startsWith('m_p5')) p5Active[id] = true;
-      else if (P6_ID_SET.has(id) || id.startsWith('m_p6')) p6Active[id] = true;
+      else if (P6_ID_SET.has(id) || id.startsWith('m_p6') || id.startsWith('p6_passage_')) p6Active[id] = true;
     } else {
       mastered[token] = true;
     }
   });
   return { mastered, subjActive: { p5: p5Active, p6: p6Active } };
+}
+
+function computeUserSyncSig(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  return JSON.stringify({
+    drillMasteredCsv: String(obj.drillMasteredCsv || ''),
+    drillPart: String(obj.drillPart || 'p1'),
+    drillFilter: String(obj.drillFilter || 'all'),
+    drillStreak: Math.trunc(Number(obj.drillStreak) || 0),
+    drillIdx: Math.trunc(Number(obj.drillIdx) || 0),
+    memoMasteredCsv: String(obj.memoMasteredCsv || ''),
+    memoStarredCsv: String(obj.memoStarredCsv || ''),
+    memoDailyDate: String(obj.memoDailyDate || ''),
+    memoDailyCount: Math.trunc(Number(obj.memoDailyCount) || 0),
+  });
 }
 
 function buildUserSyncPayload(uid) {
@@ -886,13 +1117,22 @@ async function persistUserSyncNow() {
     userSyncWriteTimer = null;
   }
   const uid = user.uid;
+  const payload = buildUserSyncPayload(uid);
+  const sig = computeUserSyncSig(payload);
+  lastSyncedPayloadSig = sig;
   try {
-    await setDoc(doc(db, 'userSync', uid), buildUserSyncPayload(uid));
+    await setDoc(doc(db, 'userSync', uid), payload);
+    if (!userSyncWriteTimer && auth.currentUser?.uid === uid) {
+      const currentSig = computeUserSyncSig(buildUserSyncPayload(uid));
+      if (currentSig === sig) {
+        setLocalSyncDirty(false);
+      }
+    }
   } catch (err) {
     try {
       handleFirestoreError(err, OperationType.WRITE, `userSync/${uid}`);
     } catch {
-      // Non-fatal; localStorage copy remains intact
+      // Non-fatal; localStorage copy remains intact and localSyncDirty stays true
     }
   }
 }
@@ -930,7 +1170,7 @@ function shuffle(arr) {
   return a;
 }
 
-// ===================== VISUAL SCANNERS & QUESTION HELPERS =====================
+// ===================== VISUAL SCANNERS, RAPID MEMORY & QUESTION HELPERS =====================
 function highlightNegationHtml(escapedText) {
   return String(escapedText || '')
     .replace(/\bNOT\b/g, '<span class="neg-hl">NOT</span>')
@@ -939,22 +1179,198 @@ function highlightNegationHtml(escapedText) {
 
 function formatPromptHtml(q, done = false, selectedOpt = null) {
   if (!q) return '';
-  if (q.part === 'p2') {
-    return `找出 <span class="neg-hl">NOT</span> / <span class="neg-hl">「不是」</span> 其余 3 词同义词的异类：`;
+  return formatPromptEnhanced(q, {
+    done: Boolean(done),
+    selectedOpt,
+    memIndex: VOCAB_MEM,
+    esc,
+  });
+}
+
+let cachedContagionSig = null;
+let cachedContagionData = null;
+
+function getContagionAndCore48h() {
+  const activeMistakes = getActiveMistakesMap();
+  const sig = Object.keys(activeMistakes)
+    .filter((k) => activeMistakes[k]?.part === 'p1')
+    .sort()
+    .join(',');
+  if (cachedContagionData && cachedContagionSig === sig) {
+    return cachedContagionData;
   }
+  cachedContagionSig = sig;
+  cachedContagionData = computeContagionAndCore48h(BANK, activeMistakes, BANK_CATALOG.crossPart);
+  return cachedContagionData;
+}
+
+function renderContagionBadge(qid) {
+  if (!qid) return '';
+  const { contagionQids } = getContagionAndCore48h();
+  const hits = contagionQids.get(qid);
+  if (!hits || !hits.length) return '';
+  const preview = hits.slice(0, 2).join('/');
+  return `<span class="contagion-badge" title="关联你 Part I 错词：${esc(hits.join(', '))}">⚠️ 你在P1错过此词${preview ? ` · ${esc(preview)}` : ''}</span>`;
+}
+
+function renderOptionPostMetaHtml(q, opt) {
+  if (!q || !opt || q.part === 'p4') return '';
+  const meta = getOptionPostMeta(q, opt, VOCAB_MEM);
+  if (meta.badge) {
+    return `<span class="${esc(meta.badgeCls || 'syn-tag')}">${esc(meta.badge)}</span>`;
+  }
+  if (meta.gloss) {
+    return `<span class="opt-gloss">${esc(meta.gloss)}</span>`;
+  }
+  return '';
+}
+
+function renderRapidMemoryFeedbackHtml(q, { ok = true, selectedOpt = null, hesitant = false, usedHint = false, isBox0 = false } = {}) {
+  if (!q || q.part === 'p4') return '';
+  const parts = [];
+
+  // 1. Instant Wrong-Pick Diff (Part I / Part III)
+  if (!ok && selectedOpt) {
+    const diff = getWrongPickDiff(q, selectedOpt, VOCAB_MEM);
+    if (diff?.text) {
+      parts.push(`<div class="wrong-diff-box">${esc(diff.text)}</div>`);
+    }
+  }
+
+  // 2. Part III Always-Reveal Formal Replacement + Negative Colloc Summary
   if (q.part === 'p3') {
-    const raw = esc(q.prompt);
-    return highlightNegationHtml(
-      raw.replace(/_{2,}/g, () => {
-        if (!done) return '<span class="blank-pill">______</span>';
-        if (selectedOpt && selectedOpt !== q.answer) {
-          return `<span class="blank-pill wrong-fill">${esc(selectedOpt)}</span> <span class="blank-pill filled">${esc(q.answer)}</span>`;
-        }
-        return `<span class="blank-pill filled">${esc(q.answer)}</span>`;
-      })
-    );
+    if (q.clue) {
+      parts.push(
+        `<div class="muted" style="margin-top:5px;font-size:12.5px;">🔁 正式替换：<strong>${esc(q.clue)}</strong> → <strong style="color:var(--success);">${esc(q.answer)}</strong></div>`
+      );
+    }
+    const cSum = getCollocSummary(q);
+    if (cSum) {
+      parts.push(
+        `<div class="colloc-summary"><span class="memo-bad">${esc(cSum.badPair)}</span><span class="memo-ok">${esc(cSum.goodPairs)}</span></div>`
+      );
+    }
   }
-  return highlightNegationHtml(esc(q.prompt));
+
+  // 3. Auto Lookalike Twin Strip for Part I
+  if (q.part === 'p1') {
+    const twins = getLookalikeTwinChips(q, BANK_CATALOG.p1Meta, VOCAB_MEM);
+    if (twins.length) {
+      parts.push(
+        `<div class="twin-strip"><span>👯 易混词对比：</span>${twins
+          .map(
+            (tw) =>
+              `<button type="button" class="twin-chip" data-speak-word="${esc(tw.word)}" title="点击朗读 ${esc(tw.word)}">🔊 ${esc(tw.word)}${
+                tw.zh ? ` <span class="muted" style="font-weight:400;">${esc(tw.zh)}</span>` : ''
+              }</button>`
+          )
+          .join('')}</div>`
+      );
+    }
+  }
+
+  // 4. Mnemonic Hook on miss / hesitation / hint / Box 0
+  const showMnemonic = !ok || hesitant || usedHint || isBox0 || !!state.drillUncertain?.[q.id] || !!getActiveMistakesMap()[q.id];
+  if (showMnemonic) {
+    const hook = getMnemonicHook(q.answer);
+    if (hook) {
+      parts.push(`<div class="mnemonic-pill">🧬 词根/速记：${esc(hook)}</div>`);
+    }
+  }
+
+  return parts.join('');
+}
+
+function getEliminatedMap(ctx, key) {
+  if (ctx === 'drill') return state.drillEliminated || {};
+  if (ctx === 'reading') return state.readingEliminated?.[key] || {};
+  if (ctx === 'mock') return state.mock.eliminated?.[key] || {};
+  if (ctx === 'sprint') return state.sprint.eliminated?.[key] || {};
+  if (ctx === 'md') return state.mistakeDrill.eliminated?.[key] || {};
+  return {};
+}
+
+function isOptionEliminated(ctx, key, opt) {
+  return Boolean(getEliminatedMap(ctx, key)?.[opt]);
+}
+
+function toggleOptionEliminated(ctx, key, opt) {
+  if (!opt) return false;
+  let bucket = null;
+  if (ctx === 'drill') {
+    bucket = state.drillEliminated;
+  } else if (ctx === 'reading') {
+    if (!state.readingEliminated[key]) state.readingEliminated[key] = {};
+    bucket = state.readingEliminated[key];
+  } else if (ctx === 'mock') {
+    if (!state.mock.eliminated[key]) state.mock.eliminated[key] = {};
+    bucket = state.mock.eliminated[key];
+  } else if (ctx === 'sprint') {
+    if (!state.sprint.eliminated[key]) state.sprint.eliminated[key] = {};
+    bucket = state.sprint.eliminated[key];
+  } else if (ctx === 'md') {
+    if (!state.mistakeDrill.eliminated[key]) state.mistakeDrill.eliminated[key] = {};
+    bucket = state.mistakeDrill.eliminated[key];
+  }
+  if (!bucket) return false;
+  if (bucket[opt]) {
+    delete bucket[opt];
+    return false;
+  }
+  bucket[opt] = true;
+  return true;
+}
+
+function renderOptionRowHtml({
+  q,
+  opt,
+  idx,
+  done,
+  selectedOpt,
+  btnDataAttrs,
+  extraStyle = '',
+  elimCtx = '',
+  elimKey = '',
+  allowElim = false,
+}) {
+  const isElim = !done && allowElim && isOptionEliminated(elimCtx, elimKey, opt);
+  let cls = 'opt-btn';
+  if (done) {
+    if (opt === q.answer) cls += ' correct';
+    else if (opt === selectedOpt) cls += ' wrong';
+  } else if (elimCtx === 'mock' && opt === selectedOpt) {
+    cls += ' selected';
+  }
+  if (isElim) cls += ' eliminated';
+
+  const labelHtml =
+    done && q.part === 'p4' && opt !== q.answer
+      ? highlightExtremeOptionWords(opt, true, esc)
+      : esc(opt);
+  const postMetaHtml = done ? renderOptionPostMetaHtml(q, opt) : '';
+  const elimAttrs =
+    !done && allowElim
+      ? ` data-elim-ctx="${esc(elimCtx)}" data-elim-key="${esc(elimKey)}" data-elim-opt="${esc(opt)}"`
+      : '';
+  const btnHtml = `<button class="${cls}"${extraStyle ? ` style="${extraStyle}"` : ''} ${btnDataAttrs}${elimAttrs} ${done ? 'disabled' : ''}>
+    <span class="opt-letter">${String.fromCharCode(65 + idx)}</span>
+    <span>${labelHtml}</span>
+    ${postMetaHtml}
+  </button>`;
+
+  if (!done && allowElim) {
+    return `<div class="opt-row">${btnHtml}<button type="button" class="opt-elim-btn ${isElim ? 'is-eliminated' : ''}" data-elim-btn="${esc(elimCtx)}" data-elim-key="${esc(elimKey)}" data-elim-opt="${esc(opt)}" aria-pressed="${isElim ? 'true' : 'false'}" title="${isElim ? '恢复此选项' : '排除干扰项 (右键 / Shift+1–4)'}">${isElim ? '↩' : '✕'}</button></div>`;
+  }
+  return btnHtml;
+}
+
+function getMistakeDisplayOptions(item) {
+  if (!item || item.part !== 'p2') return [];
+  if (Array.isArray(item._options) && item._options.length) return item._options;
+  if (Array.isArray(item.options) && item.options.length) return item.options;
+  const qid = item.questionId || item.id;
+  const found = BANK.part2.find((x) => x.id === qid);
+  return found && Array.isArray(found.options) ? found.options : [];
 }
 
 function renderCrossPartStrip(qid) {
@@ -1032,13 +1448,16 @@ function autoCreditMemoForDrill(qid, persistNow = true) {
   return added;
 }
 
-function getCountdownPlan() {
+function getCountdownPlan(precomputedDueCount = null) {
   const objMastered = Object.keys(state.drillMastered || {}).filter((k) => state.drillMastered[k]).length;
   const uniqueMemoMastered = NON_MIRRORED_MEMO_ITEMS.reduce(
     (acc, it) => acc + (state.memo.mastered[it.id] ? 1 : 0),
     0
   );
-  const dueCount = getDueSrsIds(state.drillMastered, state.drillSrsMeta).length;
+  const dueCount =
+    typeof precomputedDueCount === 'number'
+      ? precomputedDueCount
+      : getDueSrsIds(state.drillMastered, state.drillSrsMeta).length;
   const uncertainCount = Object.keys(state.drillUncertain || {}).filter(
     (k) => state.drillUncertain[k] && !state.drillMastered[k]
   ).length;
@@ -1089,7 +1508,7 @@ function getQuestionSpeechText(q, done = false) {
     return done && q.answer ? `${q.answer}. ${q.prompt}` : q.prompt;
   }
   if (q.part === 'p2') {
-    const opts = q.options || q._options || [];
+    const opts = q.options || q._options || getMistakeDisplayOptions(q);
     return opts.join(', ');
   }
   if (q.part === 'p3') {
@@ -1225,10 +1644,19 @@ function lookupQuestionById(qid) {
 function getActiveMistakesMap() {
   const merged = {};
   for (const [qid, m] of Object.entries(state.localMistakes || {})) {
-    if (m && qid) merged[qid] = m;
+    if (m && qid) merged[qid] = { ...m };
   }
   for (const [qid, m] of Object.entries(state.mistakes || {})) {
-    if (m && qid) merged[qid] = m;
+    if (!m || !qid) continue;
+    const local = merged[qid];
+    if (local) {
+      merged[qid] = {
+        ...m,
+        wrongCount: Math.max(Number(local.wrongCount || 1), Number(m.wrongCount || 1)),
+      };
+    } else {
+      merged[qid] = m;
+    }
   }
   return merged;
 }
@@ -1237,15 +1665,16 @@ function recordLocalMistake(q) {
   if (!q || !isCloudEnabled) return;
   const safeQid = String(q.id || q.questionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
   if (!safeQid) return;
-  const prev = state.localMistakes[safeQid] || state.mistakes[safeQid];
-  const prevCount = Number(prev?.wrongCount || 0);
+  const prevLocal = state.localMistakes[safeQid];
+  const prevCloud = state.mistakes[safeQid];
+  const prevCount = Math.max(Number(prevLocal?.wrongCount || 0), Number(prevCloud?.wrongCount || 0));
   state.localMistakes[safeQid] = {
     questionId: safeQid,
     part: q.part || 'p1',
-    meta: String(q.meta || '').slice(0, 160),
-    prompt: String(q.prompt || '').slice(0, 800),
-    answer: String(q.answer || '').slice(0, 240),
-    explain: String(q.explain || '').slice(0, 800),
+    meta: String(q.meta || q.part || 'mistake').slice(0, 160),
+    prompt: String(q.prompt || q.answer || '-').slice(0, 800),
+    answer: String(q.answer || '-').slice(0, 240),
+    explain: String(q.explain || q.answer || '-').slice(0, 800),
     wrongCount: Math.min(999, prevCount + 1),
     updatedAtMs: Date.now(),
     _localOnly: !auth?.currentUser,
@@ -1265,6 +1694,83 @@ function removeLocalMistake(questionId) {
   if (changed) saveLocalMistakes(state.localMistakes);
 }
 
+async function flushLocalMistakesToCloud() {
+  if (!isCloudEnabled || !db || !auth?.currentUser || !mistakesHydrated || flushingLocalMistakes) return;
+  const user = auth.currentUser;
+  const entries = Object.entries(state.localMistakes || {});
+  if (!entries.length) return;
+  flushingLocalMistakes = true;
+  const uid = user.uid;
+  try {
+    let localChanged = false;
+    await Promise.allSettled(
+      entries.map(async ([qid, m]) => {
+        if (!m || !qid) return;
+        const safeQid = String(m.questionId || qid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+        if (!safeQid) return;
+        const cloud = state.mistakes[safeQid];
+        const targetCount = Math.max(1, Math.min(999, Math.trunc(Number(m.wrongCount) || 1)));
+        const cloudCount = Number(cloud?.wrongCount || 0);
+        if (cloud && cloudCount >= targetCount) {
+          delete state.localMistakes[qid];
+          localChanged = true;
+          return;
+        }
+        const docId = `${uid}_${safeQid}`;
+        const basePayload = {
+          ownerId: uid,
+          questionId: safeQid,
+          part: ['p1', 'p2', 'p3', 'p4'].includes(m.part) ? m.part : 'p1',
+          meta: String(m.meta || 'mistake').slice(0, 160) || 'mistake',
+          prompt: String(m.prompt || m.answer || '-').slice(0, 800) || '-',
+          answer: String(m.answer || '-').slice(0, 240) || '-',
+          explain: String(m.explain || m.answer || '-').slice(0, 800) || '-',
+          updatedAt: serverTimestamp(),
+        };
+        if (!cloud) {
+          // firestore.rules:176 requires wrongCount == 1 on create
+          await setDoc(doc(db, 'mistakes', docId), { ...basePayload, wrongCount: 1 });
+          if (targetCount > 1) {
+            await setDoc(doc(db, 'mistakes', docId), { ...basePayload, wrongCount: targetCount });
+          }
+        } else {
+          await setDoc(doc(db, 'mistakes', docId), {
+            ...basePayload,
+            wrongCount: Math.max(cloudCount, targetCount),
+          });
+        }
+        delete state.localMistakes[qid];
+        localChanged = true;
+      })
+    );
+    if (localChanged) saveLocalMistakes(state.localMistakes);
+  } finally {
+    flushingLocalMistakes = false;
+  }
+}
+
+function mergeDeltaObjects(base, add) {
+  const keys = ['p1Correct', 'p1Total', 'p2Correct', 'p2Total', 'p3Correct', 'p3Total', 'p4Correct', 'p4Total'];
+  const out = {};
+  for (const k of keys) {
+    out[k] = Number(base?.[k] || 0) + Number(add?.[k] || 0);
+  }
+  return out;
+}
+
+function applyProgressDeltasOptimistic(deltas) {
+  if (!deltas) return;
+  for (const p of ['p1', 'p2', 'p3', 'p4']) {
+    const nextTotal = Math.min(100000, Math.max(0, Number(state.progress[`${p}Total`] || 0) + Number(deltas[`${p}Total`] || 0)));
+    const nextCorrect = Math.min(
+      nextTotal,
+      Math.min(100000, Math.max(0, Number(state.progress[`${p}Correct`] || 0) + Number(deltas[`${p}Correct`] || 0)))
+    );
+    state.progress[`${p}Total`] = nextTotal;
+    state.progress[`${p}Correct`] = nextCorrect;
+  }
+}
+
 function teardownListeners() {
   unsubProgress?.();
   unsubMistakes?.();
@@ -1275,6 +1781,12 @@ function teardownListeners() {
   unsubAttempts = null;
   unsubUserSync = null;
   userSyncHydrated = false;
+  progressHydrated = false;
+  pendingProgressDeltas = null;
+  progressWriteInFlight = 0;
+  mistakesHydrated = false;
+  flushingLocalMistakes = false;
+  lastSyncedPayloadSig = '';
   if (userSyncWriteTimer) {
     clearTimeout(userSyncWriteTimer);
     userSyncWriteTimer = null;
@@ -1288,6 +1800,7 @@ function attachUserListeners(user) {
 
   // Guard against merging two different Google accounts on the same shared browser
   const prevUid = readLocalJson(LAST_UID_KEY, null);
+  const isFirstEverSignIn = !prevUid;
   if (prevUid && prevUid !== uid) {
     state.drillMastered = {};
     state.drillUncertain = {};
@@ -1310,26 +1823,39 @@ function attachUserListeners(user) {
     writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
     writeLocalJson(LS_KEYS.dailyAll, state.dailyAll);
     writeLocalJson(LS_KEYS.drillSession, {});
+    setLocalSyncDirty(false);
   }
   writeLocalJson(LAST_UID_KEY, uid);
 
   unsubProgress = onSnapshot(
     doc(db, 'studyProgress', uid),
     (snap) => {
-      if (snap.exists()) {
-        const d = snap.data();
-        state.progress = {
-          p1Correct: Number(d.p1Correct || 0),
-          p1Total: Number(d.p1Total || 0),
-          p2Correct: Number(d.p2Correct || 0),
-          p2Total: Number(d.p2Total || 0),
-          p3Correct: Number(d.p3Correct || 0),
-          p3Total: Number(d.p3Total || 0),
-          p4Correct: Number(d.p4Correct || 0),
-          p4Total: Number(d.p4Total || 0),
-        };
-      } else {
-        state.progress = emptyProgress();
+      const cloudProg = snap.exists()
+        ? (() => {
+            const d = snap.data();
+            return {
+              p1Correct: Number(d.p1Correct || 0),
+              p1Total: Number(d.p1Total || 0),
+              p2Correct: Number(d.p2Correct || 0),
+              p2Total: Number(d.p2Total || 0),
+              p3Correct: Number(d.p3Correct || 0),
+              p3Total: Number(d.p3Total || 0),
+              p4Correct: Number(d.p4Correct || 0),
+              p4Total: Number(d.p4Total || 0),
+            };
+          })()
+        : emptyProgress();
+
+      if (!progressHydrated) {
+        progressHydrated = true;
+        state.progress = cloudProg;
+        if (pendingProgressDeltas) {
+          const queued = pendingProgressDeltas;
+          pendingProgressDeltas = null;
+          persistProgressDelta(queued).catch(() => {});
+        }
+      } else if (!snap.metadata?.hasPendingWrites && progressWriteInFlight === 0) {
+        state.progress = cloudProg;
       }
       render();
     },
@@ -1353,15 +1879,22 @@ function attachUserListeners(user) {
         next[d.questionId] = { docId: docSnap.id, ...d };
       });
       state.mistakes = next;
-      // Clear local duplicate copies already mirrored in Firestore
+      mistakesHydrated = true;
+      // Only clear local duplicate copies already mirrored with >= wrongCount in Firestore
       let localDirty = false;
       for (const qid of Object.keys(next)) {
-        if (state.localMistakes[qid]) {
+        if (
+          state.localMistakes[qid] &&
+          Number(next[qid].wrongCount || 1) >= Number(state.localMistakes[qid].wrongCount || 1)
+        ) {
           delete state.localMistakes[qid];
           localDirty = true;
         }
       }
       if (localDirty) saveLocalMistakes(state.localMistakes);
+      if (Object.keys(state.localMistakes || {}).length > 0 && state.pwa.online) {
+        flushLocalMistakesToCloud();
+      }
       render();
     },
     (err) => {
@@ -1408,6 +1941,7 @@ function attachUserListeners(user) {
         return;
       }
       const d = snap.data();
+      const incomingSig = computeUserSyncSig(d);
       const cloudSrsState = decodeSrsSyncCsv(d.drillMasteredCsv);
       const { mastered: cloudMemo, subjActive: cloudSubj } = decodeMemoSyncCsv(d.memoMasteredCsv);
       const cloudStar = csvToMap(d.memoStarredCsv);
@@ -1415,8 +1949,79 @@ function attachUserListeners(user) {
       const cloudDailyCount = d.memoDailyDate === t ? Number(d.memoDailyCount || 0) : 0;
 
       if (!userSyncHydrated) {
-        // First hydration after sign-in: union-merge local & cloud so existing mobile progress is never lost
         const localDrillCount = Object.keys(state.drillMastered).length;
+        const hasLocalAny =
+          localDrillCount > 0 ||
+          Object.keys(state.drillUncertain).length > 0 ||
+          Object.keys(state.memo.mastered).length > 0 ||
+          Object.keys(state.memo.starred).length > 0 ||
+          Object.keys(state.subjActive.p5).length > 0 ||
+          Object.keys(state.subjActive.p6).length > 0;
+        // Fix #39#6: on clean reload of 2nd device (!localSyncDirty), adopt cloud authoritatively so demotions/unstars are never resurrected
+        const shouldMergeLocal = localSyncDirty || (isFirstEverSignIn && hasLocalAny);
+
+        if (!shouldMergeLocal) {
+          const nextSrsMeta = {};
+          for (const [id, entry] of Object.entries(cloudSrsState.srsMeta || {})) {
+            const localEntry = state.drillSrsMeta?.[id];
+            if (localEntry && localEntry.box === entry.box && localEntry.day === entry.day && localEntry.ts) {
+              nextSrsMeta[id] = { ...entry, ts: localEntry.ts };
+            } else {
+              nextSrsMeta[id] = entry;
+            }
+          }
+          const prevDrillCount = localDrillCount;
+          state.drillMastered = cloudSrsState.mastered;
+          state.drillUncertain = cloudSrsState.uncertain;
+          state.drillSrsMeta = nextSrsMeta;
+          state.memo.mastered = cloudMemo;
+          state.subjActive = cloudSubj;
+          state.memo.starred = cloudStar;
+          state.memo.daily = { date: t, count: cloudDailyCount };
+          if (state.dailyAll.date !== t || state.dailyAll.count < cloudDailyCount) {
+            state.dailyAll = {
+              date: t,
+              count: Math.max(cloudDailyCount, state.dailyAll.date === t ? state.dailyAll.count : 0),
+            };
+            writeLocalJson(LS_KEYS.dailyAll, state.dailyAll);
+          }
+
+          saveDrillMastered(state.drillMastered, false);
+          saveDrillUncertain(state.drillUncertain, false);
+          saveDrillSrsMeta(state.drillSrsMeta, false);
+          saveMemoMastered(cloudMemo, false);
+          saveSubjActive(cloudSubj, false);
+          saveMemoStarred(cloudStar, false);
+          writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+
+          if (localDrillCount === 0 && (Object.keys(cloudSrsState.mastered).length > 0 || Number(d.drillStreak || 0) > 0)) {
+            if (['p1', 'p2', 'p3', 'p4'].includes(d.drillPart)) state.drillPart = d.drillPart;
+            if (typeof d.drillFilter === 'string' && d.drillFilter) state.drillFilter = d.drillFilter;
+            state.drillStreak = Math.max(state.drillStreak, Number(d.drillStreak || 0));
+            rebuildDrillQueue(true, false);
+          } else if (
+            Object.keys(state.drillMastered).length !== prevDrillCount &&
+            state.drillSelected === null &&
+            state.drillPart !== 'p4' &&
+            state.drillQueue.length
+          ) {
+            const curQ = state.drillQueue[state.drillIdx % state.drillQueue.length];
+            if (state.drillUnseenFirst && curQ && state.drillMastered[curQ.id]) {
+              const nextUnseen = findNextUnseenIdx(state.drillQueue, state.drillIdx, true);
+              if (nextUnseen >= 0) {
+                state.drillIdx = nextUnseen;
+                saveDrillSession(false);
+              }
+            }
+          }
+
+          lastSyncedPayloadSig = incomingSig;
+          userSyncHydrated = true;
+          render();
+          return;
+        }
+
+        // Genuine offline / guest local edits: union-merge local & cloud, then push merged state
         const mergedSrs = mergeSrsStates(cloudSrsState, {
           mastered: state.drillMastered,
           uncertain: state.drillUncertain,
@@ -1451,10 +2056,12 @@ function attachUserListeners(user) {
         state.memo.starred = mergedStar;
         state.memo.daily = { date: t, count: mergedDailyCount };
         if (state.dailyAll.date !== t || state.dailyAll.count < mergedDailyCount) {
-          state.dailyAll = { date: t, count: Math.max(mergedDailyCount, state.dailyAll.date === t ? state.dailyAll.count : 0) };
+          state.dailyAll = {
+            date: t,
+            count: Math.max(mergedDailyCount, state.dailyAll.date === t ? state.dailyAll.count : 0),
+          };
           writeLocalJson(LS_KEYS.dailyAll, state.dailyAll);
         }
-        state.memo.fcScopeKey = '';
 
         saveDrillMastered(mergedSrs.mastered, false);
         saveDrillUncertain(mergedSrs.uncertain, false);
@@ -1464,13 +2071,7 @@ function attachUserListeners(user) {
         saveMemoStarred(mergedStar, false);
         writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
 
-        // On a fresh second device with no local progress, adopt cloud part/filter/streak & jump straight to next unseen question
-        if (localDrillCount === 0 && (Object.keys(cloudSrsState.mastered).length > 0 || Number(d.drillStreak || 0) > 0)) {
-          if (['p1', 'p2', 'p3', 'p4'].includes(d.drillPart)) state.drillPart = d.drillPart;
-          if (typeof d.drillFilter === 'string' && d.drillFilter) state.drillFilter = d.drillFilter;
-          state.drillStreak = Math.max(state.drillStreak, Number(d.drillStreak || 0));
-          rebuildDrillQueue(true, false);
-        } else if (cloudAddedDrill && state.drillSelected === null && state.drillPart !== 'p4' && state.drillQueue.length) {
+        if (cloudAddedDrill && state.drillSelected === null && state.drillPart !== 'p4' && state.drillQueue.length) {
           const curQ = state.drillQueue[state.drillIdx % state.drillQueue.length];
           if (state.drillIdx === 0) {
             rebuildDrillQueue(true, false);
@@ -1484,9 +2085,23 @@ function attachUserListeners(user) {
         }
 
         userSyncHydrated = true;
-        if (localHasExtra) persistUserSyncNow();
+        if (localHasExtra) {
+          persistUserSyncNow();
+        } else {
+          lastSyncedPayloadSig = incomingSig;
+          setLocalSyncDirty(false);
+        }
         render();
       } else {
+        // Fix #39#2: skip remote overwrite while local debounced write is pending, and ignore own-write ACK echoes
+        if (userSyncWriteTimer !== null) return;
+        if (incomingSig === lastSyncedPayloadSig) return;
+        const localCurrentSig = computeUserSyncSig(buildUserSyncPayload(uid));
+        if (incomingSig === localCurrentSig) {
+          lastSyncedPayloadSig = incomingSig;
+          return;
+        }
+
         // Real-time update from another open device (preserve local intra-day timestamps when box & day match)
         const prevDrillCount = Object.keys(state.drillMastered).length;
         const nextSrsMeta = {};
@@ -1506,7 +2121,16 @@ function attachUserListeners(user) {
         state.memo.starred = cloudStar;
         state.memo.daily = { date: t, count: cloudDailyCount };
         state.drillStreak = Number(d.drillStreak || 0);
-        state.memo.fcScopeKey = '';
+        // Keep state.dailyAll in sync with remote daily progress & NEVER wipe state.memo.fcScopeKey mid-deck
+        if (state.dailyAll.date !== t || state.dailyAll.count < cloudDailyCount) {
+          state.dailyAll = {
+            date: t,
+            count: Math.max(cloudDailyCount, state.dailyAll.date === t ? state.dailyAll.count : 0),
+          };
+          writeLocalJson(LS_KEYS.dailyAll, state.dailyAll);
+        }
+
+        lastSyncedPayloadSig = incomingSig;
 
         saveDrillMastered(state.drillMastered, false);
         saveDrillUncertain(state.drillUncertain, false);
@@ -1526,7 +2150,14 @@ function attachUserListeners(user) {
           }
           saveDrillSession(false);
         }
-        render();
+
+        // Preserve textarea focus if user is actively typing in Subjective Workbench
+        const activeTag = document.activeElement?.tagName;
+        if (state.mode === 'memo' && (activeTag === 'TEXTAREA' || activeTag === 'INPUT')) {
+          updateMemoCountersInPlace();
+        } else {
+          render();
+        }
       }
     },
     (err) => {
@@ -1577,52 +2208,55 @@ async function ensureSignedInForSave() {
 }
 
 async function persistProgressDelta(deltas) {
-  const nextCounts = {
-    p1Correct: Math.min(100000, state.progress.p1Correct + (deltas.p1Correct || 0)),
-    p1Total: Math.min(100000, state.progress.p1Total + (deltas.p1Total || 0)),
-    p2Correct: Math.min(100000, state.progress.p2Correct + (deltas.p2Correct || 0)),
-    p2Total: Math.min(100000, state.progress.p2Total + (deltas.p2Total || 0)),
-    p3Correct: Math.min(100000, state.progress.p3Correct + (deltas.p3Correct || 0)),
-    p3Total: Math.min(100000, state.progress.p3Total + (deltas.p3Total || 0)),
-    p4Correct: Math.min(100000, state.progress.p4Correct + (deltas.p4Correct || 0)),
-    p4Total: Math.min(100000, state.progress.p4Total + (deltas.p4Total || 0)),
-  };
-
+  if (!deltas) return;
   if (!isCloudEnabled) {
-    state.progress = nextCounts;
-    writeLocalJson(LS_KEYS.progress, nextCounts);
+    applyProgressDeltasOptimistic(deltas);
+    writeLocalJson(LS_KEYS.progress, state.progress);
     render();
     return;
   }
 
-  const user = auth.currentUser;
+  const user = auth?.currentUser;
   if (!user) return;
   const uid = user.uid;
+  // Fix #39#4: queue deltas until first studyProgress snapshot hydrates so guest sign-in never overwrites cloud totals with 0 + deltas
+  if (!progressHydrated) {
+    pendingProgressDeltas = mergeDeltaObjects(pendingProgressDeltas, deltas);
+    return;
+  }
+  // Optimistically update local progress immediately so rapid answers never drop counts
+  applyProgressDeltasOptimistic(deltas);
+  const next = {
+    ownerId: uid,
+    ...state.progress,
+    updatedAt: serverTimestamp(),
+  };
+  progressWriteInFlight += 1;
   try {
-    await setDoc(doc(db, 'studyProgress', uid), {
-      ownerId: uid,
-      ...nextCounts,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'studyProgress', uid), next);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `studyProgress/${uid}`);
+  } finally {
+    progressWriteInFlight = Math.max(0, progressWriteInFlight - 1);
   }
 }
 
 async function saveMistakeDoc(q, requireSignIn = false) {
+  if (!q) return false;
   const safeQid = String(q.id || q.questionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
-  const prevCount = state.mistakes[safeQid]?.wrongCount || 0;
-  const basePayload = {
-    questionId: safeQid,
-    part: q.part,
-    meta: String(q.meta || '').slice(0, 160),
-    prompt: String(q.prompt || '').slice(0, 800),
-    answer: String(q.answer || '').slice(0, 240),
-    explain: String(q.explain || '').slice(0, 800),
-    wrongCount: Math.min(999, prevCount + 1),
-  };
+  if (!safeQid) return false;
 
   if (!isCloudEnabled) {
+    const prevCount = state.mistakes[safeQid]?.wrongCount || 0;
+    const basePayload = {
+      questionId: safeQid,
+      part: ['p1', 'p2', 'p3', 'p4'].includes(q.part) ? q.part : 'p1',
+      meta: String(q.meta || q.part || 'mistake').slice(0, 160) || 'mistake',
+      prompt: String(q.prompt || q.answer || '-').slice(0, 800) || '-',
+      answer: String(q.answer || '-').slice(0, 240) || '-',
+      explain: String(q.explain || q.answer || '-').slice(0, 800) || '-',
+      wrongCount: Math.min(999, prevCount + 1),
+    };
     state.mistakes = {
       ...state.mistakes,
       [safeQid]: { docId: `local_${safeQid}`, ...basePayload, updatedAtMs: Date.now() },
@@ -1633,16 +2267,26 @@ async function saveMistakeDoc(q, requireSignIn = false) {
     return true;
   }
 
-  const user = requireSignIn ? await ensureSignedInForSave() : auth.currentUser;
+  const user = requireSignIn ? await ensureSignedInForSave() : auth?.currentUser;
   if (!user) return false;
   const uid = user.uid;
   const docId = `${uid}_${safeQid}`;
+  const existingCloud = state.mistakes[safeQid];
+  const prevCount = existingCloud ? Number(existingCloud.wrongCount || 1) : 0;
+  const nextCount = existingCloud ? Math.min(999, prevCount + 1) : 1; // firestore.rules:176 requires wrongCount == 1 on create
+  const payload = {
+    ownerId: uid,
+    questionId: safeQid,
+    part: ['p1', 'p2', 'p3', 'p4'].includes(q.part) ? q.part : 'p1',
+    meta: String(q.meta || q.part || 'mistake').slice(0, 160) || 'mistake',
+    prompt: String(q.prompt || q.answer || '-').slice(0, 800) || '-',
+    answer: String(q.answer || '-').slice(0, 240) || '-',
+    explain: String(q.explain || q.answer || '-').slice(0, 800) || '-',
+    wrongCount: nextCount,
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await setDoc(doc(db, 'mistakes', docId), {
-      ownerId: uid,
-      ...basePayload,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'mistakes', docId), payload);
     return true;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `mistakes/${docId}`);
@@ -1660,7 +2304,7 @@ async function removeMistakeDoc(questionId) {
     return;
   }
 
-  const user = auth.currentUser;
+  const user = auth?.currentUser;
   if (!user) {
     render();
     return;
@@ -1679,61 +2323,65 @@ async function removeMistakeDoc(questionId) {
 }
 
 async function saveExamAttemptDoc(resObj, wrongList) {
-  if (!isCloudEnabled) {
-    const localRecord = {
-      id: `local_${Date.now()}`,
+  if (!resObj || state.mock.savingToCloud || state.mock.savedToCloud) return false;
+  state.mock.savingToCloud = true;
+  render();
+  try {
+    if (!isCloudEnabled) {
+      const localRecord = {
+        id: `local_${Date.now()}`,
+        totalScore: resObj.total,
+        part1Score: resObj.s1,
+        part2Score: resObj.s2,
+        part3Score: resObj.s3,
+        part4Score: resObj.s4,
+        maxTotal: resObj.maxTotal,
+        maxS1: resObj.maxS1,
+        maxS2: resObj.maxS2,
+        maxS3: resObj.maxS3,
+        maxS4: resObj.maxS4,
+        answeredCount: resObj.answered,
+        durationSeconds: resObj.elapsed,
+        createdAt: { seconds: Math.floor(Date.now() / 1000) },
+      };
+      state.examAttempts = [localRecord, ...state.examAttempts].slice(0, 30);
+      writeLocalJson(LS_KEYS.attempts, state.examAttempts);
+      await persistProgressDelta(resObj.deltas);
+      await Promise.allSettled((wrongList || []).map((wq) => saveMistakeDoc(wq, false)));
+      state.mock.savedToCloud = true;
+      state.syncNotice = '本次模考成绩与错题已保存至本地浏览器！';
+      return true;
+    }
+
+    const user = await ensureSignedInForSave();
+    if (!user) return false;
+    const uid = user.uid;
+    const payload = {
+      ownerId: uid,
       totalScore: resObj.total,
       part1Score: resObj.s1,
       part2Score: resObj.s2,
       part3Score: resObj.s3,
       part4Score: resObj.s4,
-      maxTotal: resObj.maxTotal,
-      maxS1: resObj.maxS1,
-      maxS2: resObj.maxS2,
-      maxS3: resObj.maxS3,
-      maxS4: resObj.maxS4,
       answeredCount: resObj.answered,
       durationSeconds: resObj.elapsed,
-      createdAt: { seconds: Math.floor(Date.now() / 1000) },
+      createdAt: serverTimestamp(),
     };
-    state.examAttempts = [localRecord, ...state.examAttempts].slice(0, 30);
-    writeLocalJson(LS_KEYS.attempts, state.examAttempts);
-    await persistProgressDelta(resObj.deltas);
-    for (const wq of wrongList) {
-      await saveMistakeDoc(wq, false);
-    }
-    state.mock.savedToCloud = true;
-    state.syncNotice = '本次模考成绩与错题已保存至本地浏览器！';
-    render();
-    return true;
-  }
-
-  const user = await ensureSignedInForSave();
-  if (!user) return false;
-  const uid = user.uid;
-  const payload = {
-    ownerId: uid,
-    totalScore: resObj.total,
-    part1Score: resObj.s1,
-    part2Score: resObj.s2,
-    part3Score: resObj.s3,
-    part4Score: resObj.s4,
-    answeredCount: resObj.answered,
-    durationSeconds: resObj.elapsed,
-    createdAt: serverTimestamp(),
-  };
-  try {
     await addDoc(collection(db, 'examAttempts'), payload);
     await persistProgressDelta(resObj.deltas);
-    for (const wq of wrongList) {
-      await saveMistakeDoc(wq, false);
-    }
+    await Promise.allSettled((wrongList || []).map((wq) => saveMistakeDoc(wq, false)));
     state.mock.savedToCloud = true;
     state.syncNotice = '本次模考成绩与错题已同步至你的账号！';
-    render();
     return true;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, 'examAttempts');
+    state.syncNotice = '保存模考记录时遇到网络或权限异常，成绩与离线错题已安全保留在本机，可稍后重试。';
+    try {
+      handleFirestoreError(err, OperationType.CREATE, 'examAttempts');
+    } catch {}
+    return false;
+  } finally {
+    state.mock.savingToCloud = false;
+    render();
   }
 }
 
@@ -1794,6 +2442,30 @@ function buildDynamicFilters() {
 
 const FILTERS = buildDynamicFilters();
 
+function getDrillFilterOptions(part) {
+  const { contagionQids, core48hByPart } = getContagionAndCore48h();
+  const base = FILTERS[part] ? FILTERS[part].slice() : [['all', '全部']];
+  if (part === 'p2') {
+    const p2ContagionCnt = BANK.part2.filter((x) => contagionQids.has(x.id)).length;
+    const extra = [];
+    if (core48hByPart.p2.size > 0) extra.push(['core48h', `🔥 48h高危 (${core48hByPart.p2.size})`]);
+    if (p2ContagionCnt > 0 || state.drillFilter === 'contagion') {
+      extra.push(['contagion', `🎯 关联P1错词 (${p2ContagionCnt})`]);
+    }
+    return [base[0], ...extra, ...base.slice(1)];
+  }
+  if (part === 'p3') {
+    const p3ContagionCnt = BANK.part3.filter((x) => contagionQids.has(x.id)).length;
+    const extra = [];
+    if (core48hByPart.p3.size > 0) extra.push(['core48h', `🔥 48h高危 (${core48hByPart.p3.size})`]);
+    if (p3ContagionCnt > 0 || state.drillFilter === 'contagion') {
+      extra.push(['contagion', `🎯 关联P1错词 (${p3ContagionCnt})`]);
+    }
+    return [base[0], ...extra, ...base.slice(1)];
+  }
+  return base;
+}
+
 function findNextUnseenIdx(queue, startIdx, inclusive = false) {
   const len = queue.length;
   if (!len) return -1;
@@ -1852,36 +2524,60 @@ function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
     saveDrillSession(syncToCloud);
     return;
   }
-  const validFilters = FILTERS[state.drillPart];
-  if (validFilters && !validFilters.some(([v]) => v === state.drillFilter)) {
+  const validFilters = getDrillFilterOptions(state.drillPart);
+  if (validFilters.length && !validFilters.some(([v]) => v === state.drillFilter)) {
     state.drillFilter = 'all';
   }
-  const f = state.drillFilter;
-  let pool = [];
-  if (state.drillPart === 'p1') {
-    pool = BANK.part1
-      .filter((x) =>
-        f === 'all'
-          ? true
-          : f === 'super'
-          ? (BANK_CATALOG.crossPart?.[x.id]?.score || 1) >= 3
-          : String(x.unit) === f
-      )
-      .map(makeP1);
-  } else if (state.drillPart === 'p2') {
-    pool = BANK.part2
-      .filter((x) =>
-        f === 'all'
-          ? true
-          : f === 'odd'
-          ? x.id.startsWith('p2_odd')
-          : f === 'app'
-          ? x.id.startsWith('p2_app')
-          : x.id.startsWith('p2_grp')
-      )
-      .map(makeP2);
-  } else if (state.drillPart === 'p3') {
-    pool = BANK.part3.filter((x) => f === 'all' || extractSourcePrefix(x.source) === f).map(makeP3);
+  const { contagionQids, core48hByPart } = getContagionAndCore48h();
+  const buildPoolForFilter = (f) => {
+    if (state.drillPart === 'p1') {
+      return BANK.part1
+        .filter((x) =>
+          f === 'all'
+            ? true
+            : f === 'super' || f === 'core48h'
+            ? (BANK_CATALOG.crossPart?.[x.id]?.score || 1) >= 3
+            : String(x.unit) === f
+        )
+        .map(makeP1);
+    }
+    if (state.drillPart === 'p2') {
+      return BANK.part2
+        .filter((x) =>
+          f === 'all'
+            ? true
+            : f === 'core48h'
+            ? core48hByPart.p2.has(x.id)
+            : f === 'contagion'
+            ? contagionQids.has(x.id)
+            : f === 'odd'
+            ? x.id.startsWith('p2_odd')
+            : f === 'app'
+            ? x.id.startsWith('p2_app')
+            : x.id.startsWith('p2_grp')
+        )
+        .map(makeP2);
+    }
+    if (state.drillPart === 'p3') {
+      return BANK.part3
+        .filter((x) =>
+          f === 'all'
+            ? true
+            : f === 'core48h'
+            ? core48hByPart.p3.has(x.id)
+            : f === 'contagion'
+            ? contagionQids.has(x.id)
+            : extractSourcePrefix(x.source) === f || x.source.startsWith(f)
+        )
+        .map(makeP3);
+    }
+    return [];
+  };
+
+  let pool = buildPoolForFilter(state.drillFilter);
+  if (!pool.length && state.drillFilter !== 'all') {
+    state.drillFilter = 'all';
+    pool = buildPoolForFilter('all');
   }
 
   const scopeKey = `${state.drillPart}:${state.drillFilter}`;
@@ -1926,6 +2622,7 @@ function rebuildDrillQueue(forceReshuffle = false, syncToCloud = true) {
   state.drillRequeueCurrent = false;
   state.drillLastOutcome = null;
   state.drillLastResponseMs = 0;
+  state.drillEliminated = {};
   state.drillQuestionShownAt = Date.now();
   saveDrillSession(syncToCloud);
 }
@@ -1989,6 +2686,7 @@ function advanceDrill(delta) {
   state.drillRequeueCurrent = false;
   state.drillLastOutcome = null;
   state.drillLastResponseMs = 0;
+  state.drillEliminated = {};
   state.drillQuestionShownAt = Date.now();
   saveDrillSession();
   render();
@@ -1998,6 +2696,7 @@ async function answerDrill(opt) {
   if (state.drillSelected !== null) return;
   cancelDrillAutoNext();
   const q = state.drillQueue[state.drillIdx % state.drillQueue.length];
+  if (!q) return;
   state.drillSelected = opt;
   const ok = opt === q.answer;
   const elapsedMs = Math.max(0, Date.now() - (state.drillQuestionShownAt || Date.now()));
@@ -2008,21 +2707,23 @@ async function answerDrill(opt) {
   const slowMs = q.part === 'p3' ? 18000 : 12000;
   const hesitant = elapsedMs >= slowMs;
 
+  let shouldClearSingleMistake = false;
   bumpDailyAll(1);
   state.drillStreak = ok ? state.drillStreak + 1 : 0;
   if (ok) {
+    fx('ok');
     if (usedHint) {
       // Answered right with hint/clue -> Box 0 + requeue for cold re-test
       markQuestionUncertain(q.id, true, 'hint');
       state.drillLastOutcome = 'hint-uncertain';
     } else if (q._requeued) {
-      // Leak (a) fix: passing same-session requeue promotes ONLY to Box 1 (12h review), NOT permanent mastered!
+      // Passing same-session requeue promotes ONLY to Box 1 (12h review), NOT permanent mastered!
       recordDrillSrs(q.id, 'requeue-pass', { sameSessionRequeue: true });
       q._requeued = false;
       state.drillRequeueCurrent = false;
       state.drillLastOutcome = 'requeue-pass';
     } else if (hesitant) {
-      // Leak (b) fix: slow/hesitant answer promotes ONLY to Box 1 AND pauses autoNext!
+      // Slow/hesitant answer promotes ONLY to Box 1 AND pauses autoNext!
       recordDrillSrs(q.id, 'hesitant');
       state.drillRequeueCurrent = false;
       state.drillLastOutcome = 'hesitant';
@@ -2030,15 +2731,22 @@ async function answerDrill(opt) {
       recordDrillSrs(q.id, wasDue ? 'due-pass' : 'cold-pass');
       state.drillRequeueCurrent = false;
       state.drillLastOutcome = wasUncertain ? 'graduated' : 'mastered';
+      // Clean cold-pass in Drill clears legacy/single-miss (w=1) mistakes (w>=2 stubborn still require 2-pass retest)
+      const mRec = getActiveMistakesMap()[q.id];
+      if (mRec && Number(mRec.wrongCount || 1) <= 1) {
+        shouldClearSingleMistake = true;
+      }
     }
   } else {
-    // Leak (a) & (d) fix: wrong -> Box 0 + local mistake fallback + +7 requeue
+    fx('bad');
+    // Wrong -> Box 0 + local mistake fallback + +7 requeue
     recordDrillSrs(q.id, 'wrong');
     recordLocalMistake(q);
     q._requeued = true;
     state.drillRequeueCurrent = true;
     state.drillLastOutcome = 'wrong';
   }
+  maybeAutoSpeakReveal(q);
   saveDrillSession();
   const shouldAutoNext = ok && !usedHint && !hesitant && state.drillAutoNext;
   state.drillAutoNextPending = shouldAutoNext;
@@ -2060,7 +2768,11 @@ async function answerDrill(opt) {
       if (state.mode === 'drill' && state.drillPart !== 'p4' && state.drillIdx === expectedIdx && state.drillSelected !== null) {
         advanceDrill(1);
       }
-    }, 650);
+    }, getAutoNextDelayMs());
+  }
+
+  if (shouldClearSingleMistake) {
+    removeMistakeDoc(q.id).catch(() => {});
   }
 
   if (canPersistPersonalData()) {
@@ -2078,7 +2790,7 @@ async function answerDrill(opt) {
 function initMockExam(weakWeightedOpt = state.mock.weakWeighted) {
   cancelMockSubmitConfirm();
   clearConfirmGuard();
-  if (state.mock.timerId) clearInterval(state.mock.timerId);
+  stopMockTimer();
 
   const dueIds = getDueSrsIds(state.drillMastered, state.drillSrsMeta);
   const built = buildStratifiedMockQuestions({
@@ -2101,13 +2813,17 @@ function initMockExam(weakWeightedOpt = state.mock.weakWeighted) {
     weakWeighted: !!weakWeightedOpt,
     answers: {},
     flags: {},
+    eliminated: {},
     idx: 0,
     submitted: false,
     confirmSubmit: false,
     savedToCloud: false,
+    savingToCloud: false,
     showPassage: true,
     highlightPara: -1,
     showPassageZh: false,
+    showSignals: false,
+    mobileNavOpen: false,
     secsLeft: 65 * 60,
     running: true,
     timerId: null,
@@ -2115,6 +2831,10 @@ function initMockExam(weakWeightedOpt = state.mock.weakWeighted) {
   };
   state.mock.timerId = setInterval(() => {
     if (!state.mock.running || state.mock.submitted) return;
+    if (state.mode !== 'mock') {
+      state.mock.running = false;
+      return;
+    }
     state.mock.secsLeft = Math.max(0, state.mock.secsLeft - 1);
     const el = document.getElementById('mock-timer-val');
     if (el) el.textContent = fmtClock(state.mock.secsLeft);
@@ -2124,15 +2844,24 @@ function initMockExam(weakWeightedOpt = state.mock.weakWeighted) {
 }
 
 function fmtClock(secs) {
-  const m = String(Math.floor(secs / 60)).padStart(2, '0');
-  const s = String(secs % 60).padStart(2, '0');
+  const safe = Math.max(0, Math.trunc(Number(secs) || 0));
+  const m = String(Math.floor(safe / 60)).padStart(2, '0');
+  const s = String(safe % 60).padStart(2, '0');
   return `${m}:${s}`;
+}
+
+function fmtReadingTimer(secs) {
+  const n = Math.trunc(Number(secs) || 0);
+  if (n < 0) return `+${fmtClock(-n)}`;
+  return fmtClock(n);
 }
 
 async function submitMock() {
   if (state.mock.submitted) return;
   cancelMockSubmitConfirm();
   clearConfirmGuard();
+  // Fix #39#7: immediately clear interval so it never leaks post-submit
+  stopMockTimer();
   state.mock.submitted = true;
   state.mock.running = false;
 
@@ -2183,7 +2912,7 @@ async function submitMock() {
   saveDrillSrsMeta(state.drillSrsMeta, true);
 
   const ms = state.mock.maxScores || { p1: 15, p2: 10, p3: 15, p4: 30, total: 70 };
-  const elapsed = 65 * 60 - state.mock.secsLeft;
+  const elapsed = Math.max(0, 65 * 60 - state.mock.secsLeft);
   state.mock.result = {
     total, s1, s2, s3, s4,
     maxTotal: ms.total,
@@ -2197,14 +2926,122 @@ async function submitMock() {
     wrongList,
     flaggedRightCount,
   };
+  fx('win');
   render();
 
   if (canPersistPersonalData()) {
-    await saveExamAttemptDoc(state.mock.result, wrongList);
+    try {
+      await saveExamAttemptDoc(state.mock.result, wrongList);
+    } catch {
+      state.syncNotice = '自动保存模考记录失败，离线成绩与错题已保留在本机，可稍后点击重试。';
+      render();
+    }
   }
 }
 
 // ===================== RENDERERS =====================
+function renderConsoleDrawerHtml(plan) {
+  const { payload } = buildProficiencyPayload();
+  const report = analyzeProficiency(payload, BANK_CATALOG);
+  const topRec = report.recommendations?.[0] || null;
+
+  const { core48hByPart } = getContagionAndCore48h();
+  const p23CoreIds = [...core48hByPart.p2, ...core48hByPart.p3];
+  const core48hTotal = p23CoreIds.length;
+  const core48hRemaining = p23CoreIds.filter((id) => !state.drillMastered?.[id]).length;
+
+  const p5ActiveCnt = PART5_SENTENCES.filter((it) => !!state.subjActive.p5[it.id]).length;
+  const p6Targets = [...PART6_PAIRED.templates, ...PART6_PAIRED.essays.map((e) => e.essay).filter(Boolean)];
+  const p6ActiveCnt = p6Targets.filter((it) => !!state.subjActive.p6[it.id]).length;
+
+  const milestones = compute40hRescueMilestones({
+    report,
+    bank: BANK,
+    activeP5Count: p5ActiveCnt,
+    activeP6Count: p6ActiveCnt,
+    examAttemptsCount: state.examAttempts.length,
+    core48hRemaining,
+    core48hTotal,
+  });
+
+  const nextCardHtml = topRec
+    ? `<div class="console-next-card">
+         <div style="min-width:0;flex:1;">
+           <div class="row-gap" style="margin-bottom:2px;">
+             <span class="badge">🎯 下一步最高 ROI</span>
+             <strong style="font-size:13.5px;">${esc(topRec.title)}</strong>
+             <span class="badge badge-muted">${esc(topRec.badge)}</span>
+           </div>
+           <div class="muted" style="font-size:12px;">${esc(topRec.reason)}</div>
+         </div>
+         <button type="button" class="btn btn-primary btn-sm" style="flex-shrink:0;" data-smart-act="${esc(JSON.stringify(topRec.action))}">${esc(topRec.action.label)}</button>
+       </div>`
+    : '';
+
+  const msHtml = milestones
+    .map(
+      (ms, idx) => `
+      <button type="button" class="console-ms-row ${ms.done ? 'is-done' : ''}" data-smart-act="${esc(JSON.stringify(ms.action))}">
+        <span style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;">
+          <span class="badge ${ms.done ? '' : 'badge-muted'}" style="flex-shrink:0;">${ms.done ? '✓' : idx + 1}</span>
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${esc(ms.title)}</span>
+          <span class="badge badge-muted" style="flex-shrink:0;">${esc(ms.ptsLabel)}</span>
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;font-size:11.5px;" class="muted mono">
+          <span>${esc(ms.progressText)}</span>
+          ${ms.estMins ? `<span>~${ms.estMins}m</span>` : '<span style="color:var(--success);font-weight:700;">已达标</span>'}
+          <span style="color:var(--primary);font-weight:700;">→</span>
+        </span>
+      </button>`
+    )
+    .join('');
+
+  return `
+    <div class="console-drawer" role="region" aria-label="40h 冲刺控制台">
+      <div class="row-between">
+        <div class="row-gap">
+          <strong style="font-size:14px;">🎯 40h 冲刺控制台</strong>
+          <span class="badge badge-muted mono">估 ${report.estimated100}/100 · 今日 ${plan.todayDone}/${plan.dailyTarget}</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="close-console">收起 ✕</button>
+      </div>
+
+      ${nextCardHtml}
+
+      <div class="console-milestones">
+        ${msHtml}
+      </div>
+
+      <div class="console-quick-grid">
+        <button type="button" class="btn btn-soft" data-action="console-sprint">⚡ 5分冲刺</button>
+        <button type="button" class="btn btn-soft" data-action="console-emergency">🚑 考前急救单</button>
+        <button type="button" class="btn btn-soft" data-action="console-workbench">✍️ Part V/VI 实战</button>
+        <button type="button" class="btn btn-soft" data-action="console-formula">🎯 5分速览卡</button>
+      </div>
+
+      <div class="console-toggles">
+        <button type="button" class="btn btn-sm ${state.soundFx ? 'btn-soft' : ''}" data-action="toggle-sound-fx">🔔 音效:${state.soundFx ? '开' : '关'}</button>
+        <button type="button" class="btn btn-sm ${state.drillAutoSpeak ? 'btn-soft' : ''}" data-action="toggle-drill-autospeak">🔊 答后读词:${state.drillAutoSpeak ? '开' : '关'}</button>
+        ${
+          !state.pwa.isStandalone && (state.pwa.canNativeInstall || state.pwa.isAppleMobile)
+            ? `<button type="button" class="btn btn-sm btn-soft" data-action="pwa-install">📲 装到桌面</button>`
+            : ''
+        }
+        <button type="button" class="btn btn-sm" style="margin-left:auto;" data-action="console-stats">📊 完整分析 →</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderCountdownInnerHtml(plan) {
+  const shortDate = '1/4';
+  const textHtml =
+    plan.daysLeft > 0
+      ? `<span class="mobile-hide">距 </span>${shortDate} 剩${plan.daysLeft}天 · <span class="mobile-hide">今日 </span>${plan.todayDone}/${plan.dailyTarget} ▾`
+      : `<span class="mobile-hide">今天 </span>${shortDate} 决战 · ${plan.todayDone}/${plan.dailyTarget} ▾`;
+  return `<span>${textHtml}</span><span class="countdown-fill" style="width:${plan.pct}%"></span>`;
+}
+
 function renderHeader() {
   const p = state.progress;
   const totT = p.p1Total + p.p2Total + p.p3Total + p.p4Total;
@@ -2215,22 +3052,25 @@ function renderHeader() {
     (k) => state.drillUncertain[k] && !state.drillMastered[k]
   ).length;
   const dueCnt = getDueSrsIds(state.drillMastered, state.drillSrsMeta).length;
-  const plan = getCountdownPlan();
+  const urgentCnt = mCnt + uCnt + dueCnt;
+  const memoDone = memoMasteredCount();
+  const plan = getCountdownPlan(dueCnt);
   const countdownCls =
     plan.pct >= 100 && plan.dailyTarget > 0
       ? 'is-met'
       : plan.daysLeft <= 1
       ? 'is-urgent'
       : '';
+  const darkNow = isEffectiveDark();
 
   const authBtn = !isCloudEnabled
-    ? `<span class="badge badge-muted">本地<span class="mobile-hide">离线模式</span></span>`
+    ? `<span class="badge badge-muted">本地<span class="mobile-hide">模式</span></span>`
     : state.user
     ? `<div class="row-gap" style="flex-wrap:nowrap;">
          <span class="badge badge-muted mobile-hide">${esc(state.user.displayName || state.user.email || '已登录')}</span>
          <button class="btn btn-sm" data-action="signout">退出</button>
        </div>`
-    : `<button class="btn btn-primary btn-sm" data-action="signin"><span class="mobile-hide">Google </span>登录<span class="mobile-hide">同步错题</span></button>`;
+    : `<button class="btn btn-primary btn-sm" data-action="signin"><span class="mobile-hide">Google </span>登录<span class="mobile-hide">同步</span></button>`;
 
   const standaloneLink = isCloudEnabled && (isEmbeddedPreview() || state.authNotice?.showStandaloneLink)
     ? `<a class="btn btn-sm btn-soft" href="${esc(getStandaloneUrl())}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>`
@@ -2252,7 +3092,7 @@ function renderHeader() {
 
   const pwaInstallBtn =
     !state.pwa.isStandalone && (state.pwa.canNativeInstall || state.pwa.isAppleMobile)
-      ? `<button class="btn btn-sm btn-soft" data-action="pwa-install" title="安装到手机/平板桌面，全屏离线像 App 一样使用" aria-label="添加到主屏幕">📲<span class="mobile-hide"> 装到桌面</span></button>`
+      ? `<button class="btn btn-sm btn-soft mobile-hide" data-action="pwa-install" title="安装到手机/平板桌面，全屏离线像 App 一样使用" aria-label="添加到主屏幕">📲 装到桌面</button>`
       : '';
 
   const pwaGuideHtml = state.pwa.showGuide && !state.pwa.isStandalone
@@ -2295,6 +3135,8 @@ function renderHeader() {
        </div>`
     : '';
 
+  const consoleHtml = state.consoleOpen ? renderConsoleDrawerHtml(plan) : '';
+
   return `
     <header class="card stack">
       <div class="row-between header-top">
@@ -2303,16 +3145,15 @@ function renderHeader() {
             <span class="badge">前 70% 客观单选 + 100% 全卷背诵</span>
             <span class="badge badge-muted">${TOTAL_COUNT} 题刷题 · ${MEMO_TOTAL} 条开背清单</span>
           </div>
-          <div class="row-gap" style="align-items:center;gap:8px;">
-            <h1 class="title">学术英语 · Part I–VI 冲刺</h1>
-            <button type="button" class="countdown-pill ${countdownCls}" data-action="countdown-click" title="点击查看智能提分计划或启动 5 分钟冲刺">${esc(plan.label)}</button>
+          <div class="header-title-row">
+            <h1 class="title">学术英语<span class="mobile-hide"> · Part I–VI 冲刺</span></h1>
+            <button type="button" class="countdown-pill ${countdownCls}" data-action="toggle-console" aria-expanded="${state.consoleOpen ? 'true' : 'false'}" title="打开 🎯 40h冲刺控制台">${renderCountdownInnerHtml(plan)}</button>
           </div>
           <p class="subtitle mobile-hide compact-hide">I 释义(15%) · II 非同义(10%) · III 搭配(15%) · IV 阅读(30%) · V 改写(15%) · VI 摘要(15%)</p>
         </div>
         <div class="row-gap" style="flex-wrap:nowrap;flex-shrink:0;">
-          <span class="badge badge-muted mono mobile-only">${accStr}</span>
           ${pwaInstallBtn}
-          <button class="btn btn-sm" data-action="toggle-theme" aria-label="切换深浅色">${state.theme === 'dark' ? '浅色' : '深色'}</button>
+          <button class="btn btn-sm header-util-btn" data-action="toggle-theme" aria-label="切换深浅色" title="切换深浅色模式">${darkNow ? '☀️' : '🌙'}</button>
           ${authBtn}
         </div>
       </div>
@@ -2322,15 +3163,16 @@ function renderHeader() {
       ${pwaGuideHtml}
       ${noticeHtml}
       ${syncHtml}
+      ${consoleHtml}
 
       <div class="row-between header-nav-row">
         <nav class="tabs" role="tablist">
-          <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill">专项刷题</button>
-          <button class="tab-btn ${state.mode === 'sprint' ? 'active' : ''}" data-action="start-sprint">⚡ 5分钟冲刺</button>
-          <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock">70 分模考</button>
-          <button class="tab-btn ${state.mode === 'memo' ? 'active' : ''}" data-mode="memo">直接开背 (${memoMasteredCount()}/${MEMO_TOTAL})</button>
-          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes">错题本 (${mCnt}${uCnt ? `+${uCnt}🎲` : ''}${dueCnt ? `+${dueCnt}⏰` : ''})</button>
-          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats">智能分析</button>
+          <button class="tab-btn ${state.mode === 'drill' ? 'active' : ''}" data-mode="drill"><span class="mobile-hide">专项</span>刷题</button>
+          <button class="tab-btn ${state.mode === 'sprint' ? 'active' : ''}" data-action="start-sprint">⚡<span class="mobile-hide"> 5分</span>冲刺</button>
+          <button class="tab-btn ${state.mode === 'mock' ? 'active' : ''}" data-mode="mock"><span class="mobile-hide">70分</span>模考</button>
+          <button class="tab-btn ${state.mode === 'memo' ? 'active' : ''}" data-mode="memo"><span class="mobile-hide">直接</span>开背<span class="mobile-hide"> (${memoDone}/${MEMO_TOTAL})</span></button>
+          <button class="tab-btn ${state.mode === 'mistakes' ? 'active' : ''}" data-mode="mistakes" title="错题 ${mCnt} · 不稳 ${uCnt} · 到期 ${dueCnt}">错题<span class="mobile-hide">本</span>${urgentCnt ? ` <span class="tab-badge">${urgentCnt}</span>` : ''}</button>
+          <button class="tab-btn ${state.mode === 'stats' ? 'active' : ''}" data-mode="stats"><span class="mobile-hide">智能</span>分析</button>
         </nav>
         <div class="kpi-strip mobile-hide">
           <div class="kpi-box"><div class="kpi-lbl">${isCloudEnabled ? '云端正确率' : '累计正确率'}</div><div class="kpi-val">${accStr}</div></div>
@@ -2352,26 +3194,56 @@ function renderDrill() {
     .join('');
 
   if (state.drillPart === 'p4') {
-    const passage = BANK.part4[state.readingIdx];
+    const passage = BANK.part4[state.readingIdx] || BANK.part4[0];
     const pTabs = BANK.part4
-      .map((_, i) => `<button class="pill ${i === state.readingIdx ? 'active' : ''}" data-ridx="${i}">Passage ${i + 1}</button>`)
+      .map((p, i) => {
+        const doneInP = p.questions.reduce((acc, q) => acc + (state.drillMastered[q.id] ? 1 : 0), 0);
+        const shortLbl = p.shortLabel ? ` ${p.shortLabel}` : '';
+        return `<button class="pill ${i === state.readingIdx ? 'active' : ''}" data-ridx="${i}">P${i + 1}${esc(shortLbl)} ${doneInP}/${p.questions.length}</button>`;
+      })
       .join('');
 
     const paraChipsHtml = passage.paragraphs
-      .map(
-        (_, i) =>
-          `<button class="para-jump-btn ${state.readingEvidencePara === i ? 'active' : ''}" data-para-jump="${i}" title="跳至第 ${i + 1} 段">[${i + 1}]</button>`
-      )
+      .map((_, i) => {
+        const role = passage.paraRoles?.[i] || '';
+        return `<button class="para-jump-btn ${state.readingEvidencePara === i ? 'active' : ''}" data-para-jump="${i}" title="跳至第 ${i + 1} 段${role ? `（${role}）` : ''}">[${i + 1}]${esc(role)}</button>`;
+      })
       .join('');
 
     const paraHtml = passage.paragraphs
       .map(
         (txt, i) => `
-          <p class="para ${state.readingEvidencePara === i ? 'hl' : ''}" data-para-idx="${i}">${esc(txt)}</p>
+          <p class="para ${state.readingEvidencePara === i ? 'hl' : ''}" data-para-idx="${i}">${highlightReadingSignals(txt, state.readingShowSignals, esc)}</p>
           ${state.readingShowZh && passage.paragraphsZh?.[i] ? `<p class="para-zh">${esc(passage.paragraphsZh[i])}</p>` : ''}
         `
       )
       .join('');
+
+    const allAnswered = passage.questions.every((q) => state.readingAnswers[q.id] !== undefined);
+    const correctInPassage = passage.questions.reduce(
+      (acc, q) => acc + (state.readingAnswers[q.id] === q.answer ? 1 : 0),
+      0
+    );
+    const maxPts = passage.questions.length * 2;
+    const elapsedReadingSecs = Math.max(
+      1,
+      state.readingTimerSecs < 10 * 60
+        ? 10 * 60 - state.readingTimerSecs
+        : Math.round(((state.readingPassageFinishedAt || Date.now()) - (state.readingPassageOpenedAt || Date.now())) / 1000)
+    );
+    const avgSecPerQ = Math.max(1, Math.round(elapsedReadingSecs / Math.max(1, passage.questions.length)));
+    const summaryCardHtml = allAnswered
+      ? `<div class="passage-summary-card">
+           <div>
+             <strong>🎯 本篇完成：${correctInPassage * 2}/${maxPts} 分</strong>
+             <span class="muted mono" style="margin-left:6px;font-size:12px;">用时 ${fmtClock(elapsedReadingSecs)} · 均速 ${avgSecPerQ}s/题</span>
+           </div>
+           <div class="row-gap">
+             <button class="btn btn-sm" data-action="reset-passage">重做本篇</button>
+             <button class="btn btn-primary btn-sm" data-action="next-reading-passage">下一篇 →</button>
+           </div>
+         </div>`
+      : '';
 
     const activeMistakes = getActiveMistakesMap();
     const qHtml = passage.questions
@@ -2382,9 +3254,11 @@ function renderDrill() {
         const saved = !!activeMistakes[q.id];
         const zhOpen = !!state.readingRevealedZh[q.id];
         const usedLocator = !!state.readingUsedLocator[q.id];
+        const usedZhBefore = !!state.readingUsedZh[q.id];
         const isUncertainQ = !!state.drillUncertain[q.id] && !state.drillMastered[q.id];
         const isStarred = isQuestionStarred(q.id);
         const shuffledOpts = getReadingShuffledOptions(q);
+        const qForRender = { ...q, part: 'p4' };
         return `
           <div class="subcard stack" data-r-card="${qi}">
             <div class="row-between">
@@ -2395,7 +3269,7 @@ function renderDrill() {
               <div class="row-gap">
                 <button class="btn btn-sm" data-rspeak="${q.id}" title="朗读题干">🔊</button>
                 <button class="btn btn-sm btn-star ${isStarred ? 'starred' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}" data-toggle-qstar="${esc(q.id)}" title="${isStarred ? '取消星标' : '星标重点'}">${isStarred ? '⭐' : '☆'}</button>
-                <button class="btn btn-sm ${usedLocator && !done ? 'btn-warn' : ''}" data-hl-para="${q.evidence_para}" data-hl-qid="${q.id}" title="${done ? '高亮定位证据段' : '答前查看证据段将记为待巩固'}">${done || usedLocator ? `定位证据段 [${q.evidence_para + 1}]` : '💡 提示证据段'}</button>
+                <button class="btn btn-sm ${usedLocator && !done ? 'btn-warn' : ''}" data-hl-para="${q.evidence_para}" data-hl-qid="${q.id}" title="${done ? '高亮定位证据段' : '答前查看证据段将记为待巩固'}">${done || usedLocator ? `定位[${q.evidence_para + 1}]` : '💡 提示证据段'}</button>
               </div>
             </div>
             <div class="${!done && q.promptZh ? `prompt-tappable ${zhOpen ? 'hint-open' : ''}` : ''}" ${!done && q.promptZh ? `data-r-zh="${q.id}" role="button" tabindex="0"` : ''}>
@@ -2405,17 +3279,20 @@ function renderDrill() {
             ${done ? renderPromptZh(q.promptZh, false) : zhOpen ? renderPromptZh(q.promptZh, true) : ''}
             <div class="stack">
               ${shuffledOpts
-                .map((o, oi) => {
-                  let cls = 'opt-btn';
-                  if (done) {
-                    if (o === q.answer) cls += ' correct';
-                    else if (o === chosen) cls += ' wrong';
-                  }
-                  return `<button class="${cls}" style="min-height:44px;font-size:13.5px;" data-rqid="${q.id}" data-ropt="${esc(o)}" data-rq-opt="${qi}:${oi}" ${done ? 'disabled' : ''}>
-                    <span class="opt-letter">${String.fromCharCode(65 + oi)}</span>
-                    <span>${esc(o)}</span>
-                  </button>`;
-                })
+                .map((o, oi) =>
+                  renderOptionRowHtml({
+                    q: qForRender,
+                    opt: o,
+                    idx: oi,
+                    done,
+                    selectedOpt: chosen,
+                    btnDataAttrs: `data-rqid="${esc(q.id)}" data-ropt="${esc(o)}" data-rq-opt="${qi}:${oi}"`,
+                    extraStyle: 'min-height:44px;font-size:13.5px;',
+                    elimCtx: 'reading',
+                    elimKey: q.id,
+                    allowElim: true,
+                  })
+                )
                 .join('')}
             </div>
             ${
@@ -2423,7 +3300,7 @@ function renderDrill() {
                 ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
                      <strong>${ok ? '✓ 正确 (+2分)' : '✗ 错误'}</strong>：${esc(q.explain)}
                      ${
-                       ok && (usedLocator || zhOpen || state.readingShowZh) && isUncertainQ
+                       ok && (usedLocator || usedZhBefore || zhOpen) && isUncertainQ
                          ? `<div style="margin-top:5px;font-size:12px;color:var(--warning);font-weight:600;">🎲 答前使用了定位/中文提示 → 已记为 Box 0 待巩固，下次裸考复测</div>`
                          : ''
                      }
@@ -2450,12 +3327,14 @@ function renderDrill() {
       .join('');
 
     const collapsed = !state.readingShowPassageMobile;
+    const rTimerCls = state.readingTimerSecs < 0 ? 'is-over' : state.readingTimerSecs <= 120 ? 'is-warn' : '';
     return `
       <section class="card stack-lg reading-one-screen">
         <div class="scroll-row">${partBtns}</div>
         <div class="scroll-row">
           ${pTabs}
-          <button class="btn btn-sm ${state.readingShowZh ? 'btn-soft' : ''}" data-action="toggle-reading-zh">${state.readingShowZh ? '隐藏原文翻译' : '显示原文翻译'}</button>
+          <button class="btn btn-sm ${state.readingShowSignals ? 'btn-soft' : ''}" data-action="toggle-reading-signals" title="高亮转折/研究发现/谨慎限定信号词">🔍 信号词</button>
+          <button class="btn btn-sm ${state.readingShowZh ? 'btn-soft' : ''}" data-action="toggle-reading-zh" title="开启原文翻译后，答前未做题目将记为看提示待巩固">${state.readingShowZh ? '隐藏原文翻译' : '原文翻译·答前记不稳'}</button>
           <button class="btn btn-sm" data-action="reset-passage">重做本篇</button>
         </div>
         <div class="reading-drawer-wrap ${collapsed ? 'passage-collapsed' : ''}">
@@ -2464,14 +3343,17 @@ function renderDrill() {
               <span class="muted" style="font-size:11.5px;margin-right:2px;">段落</span>
               ${paraChipsHtml}
             </div>
-            <button class="btn btn-sm" data-action="toggle-passage">${collapsed ? '展开原文' : '收起原文'}</button>
+            <div class="row-gap" style="flex-wrap:nowrap;flex-shrink:0;">
+              <button type="button" class="reading-timer-pill ${rTimerCls}" id="reading-timer-btn" data-action="toggle-reading-timer" title="单篇 10 分钟考场限时（点击开始/暂停）">⏱ <span id="reading-timer-val">${fmtReadingTimer(state.readingTimerSecs)}</span></button>
+              <button class="btn btn-sm" data-action="toggle-passage">${collapsed ? '展开原文' : '收起原文'}</button>
+            </div>
           </div>
           <div class="reading-grid">
             <article class="subcard sticky-passage">
               <h2 style="margin:0 0 10px;font-size:15px;">${esc(passage.title)}</h2>
               ${paraHtml}
             </article>
-            <div class="stack">${qHtml}</div>
+            <div class="stack">${summaryCardHtml}${qHtml}</div>
           </div>
         </div>
       </section>
@@ -2479,7 +3361,7 @@ function renderDrill() {
   }
 
   // Standard Part I / II / III drill
-  const filterOpts = FILTERS[state.drillPart]
+  const filterOpts = getDrillFilterOptions(state.drillPart)
     .map(([v, l]) => `<option value="${v}" ${state.drillFilter === v ? 'selected' : ''}>${l}</option>`)
     .join('');
 
@@ -2504,6 +3386,7 @@ function renderDrill() {
   const elapsedSec = Math.round((state.drillLastResponseMs || 0) / 1000);
   const hasHintSource = !!(q.promptZh || q.clue);
   const hintActive = !!(state.drillShowZh || state.drillShowHint);
+  const allowElim = state.drillPart === 'p2' || state.drillPart === 'p3';
 
   let okActionsHtml = '';
   if (done && ok) {
@@ -2557,14 +3440,14 @@ function renderDrill() {
         <div class="drill-progress-fill" style="width:${masteredPct}%"></div>
       </div>
 
-      <div class="row-between">
-        <div class="row-gap" style="flex-wrap:nowrap;">
+      <div class="drill-controls-row">
+        <div class="drill-controls-left">
           <select class="select-box" id="drill-filter-sel">${filterOpts}</select>
           <button class="btn btn-sm" data-action="drill-reshuffle" title="按跨卷高频母词优先重排">重排</button>
-          <button class="btn btn-sm ${state.drillAutoNext ? 'btn-soft' : ''}" data-action="toggle-autonext" title="答对后 650ms 自动切下一题（犹豫/看提示暂停）">⚡${state.drillAutoNext ? '自动:开' : '自动'}</button>
+          <button class="btn btn-sm ${state.drillAutoNext ? 'btn-soft' : ''}" data-action="toggle-autonext" title="答对后自动切下一题（犹豫/看提示暂停）">⚡${state.drillAutoNext ? '开' : '自动'}</button>
           <button class="btn btn-sm btn-soft mobile-hide" data-action="start-sprint" title="5 分钟 15 题弱项混刷">⚡ 5分冲刺</button>
         </div>
-        <div class="row-gap muted mono" style="flex-wrap:nowrap;">
+        <div class="drill-controls-stats muted mono">
           <span>${(state.drillIdx % state.drillQueue.length) + 1}/${state.drillQueue.length}</span>
           <span title="本组已入箱掌握题数" style="color:var(--success);font-weight:700;">✓${masteredInQueue}</span>
           ${uncertainInQueue ? `<span title="蒙对/看提示待复测题数" style="color:var(--warning);font-weight:700;">🎲${uncertainInQueue}</span>` : ''}
@@ -2584,6 +3467,7 @@ function renderDrill() {
                   ? '<span class="badge" style="background:var(--warning-soft);color:var(--warning);">🔄 本轮回炉</span>'
                   : renderSrsBadge(q.id)
               }
+              ${q.part === 'p2' || q.part === 'p3' ? renderContagionBadge(q.id) : ''}
             </div>
             ${
               (BANK_CATALOG.crossPart?.[q.id]?.score || 1) >= 3
@@ -2597,30 +3481,37 @@ function renderDrill() {
             ${!done && q.promptZh ? `<div class="prompt-hint-cue">${state.drillShowZh ? '💡 点题干收起中文提示（看提示答对将自动标为待巩固）' : '💡 想不出来？点一下题干或底部 💡 看提示'}</div>` : ''}
           </div>
           ${done ? renderPromptZh(q.promptZh, false) : state.drillShowZh ? renderPromptZh(q.promptZh, true) : ''}
-          ${q.clue && state.drillShowHint ? `<div class="muted">原书替换提示：<strong>${esc(q.clue)}</strong></div>` : ''}
+          ${q.clue && state.drillShowHint && !done ? `<div class="muted">原书替换提示：<strong>${esc(q.clue)}</strong></div>` : ''}
         </div>
 
         <div class="opt-grid">
           ${q.options
-            .map((o, i) => {
-              let cls = 'opt-btn';
-              if (done) {
-                if (o === q.answer) cls += ' correct';
-                else if (o === state.drillSelected) cls += ' wrong';
-              }
-              const synBadge = q.part === 'p2' && done && o !== q.answer ? '<span class="syn-tag">同义群</span>' : '';
-              return `<button class="${cls}" data-dopt="${esc(o)}" data-didx="${i}" ${done ? 'disabled' : ''}>
-                <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
-                <span>${esc(o)}</span>
-                ${synBadge}
-              </button>`;
-            })
+            .map((o, i) =>
+              renderOptionRowHtml({
+                q,
+                opt: o,
+                idx: i,
+                done,
+                selectedOpt: state.drillSelected,
+                btnDataAttrs: `data-dopt="${esc(o)}" data-didx="${i}"`,
+                elimCtx: 'drill',
+                elimKey: q.id,
+                allowElim,
+              })
+            )
             .join('')}
         </div>
 
         ${
           done
             ? `<div class="feedback ${ok ? 'ok' : 'bad'}" data-action="pause-autonext">
+                 ${renderRapidMemoryFeedbackHtml(q, {
+                   ok,
+                   selectedOpt: state.drillSelected,
+                   hesitant: state.drillLastOutcome === 'hesitant',
+                   usedHint: state.drillLastOutcome === 'hint-uncertain',
+                   isBox0: isUncertainQ,
+                 })}
                  <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
                  ${okActionsHtml}
                  ${renderCrossPartStrip(q.id)}
@@ -2629,9 +3520,7 @@ function renderDrill() {
                      ? canPersistPersonalData()
                        ? `<div class="muted" style="margin-top:6px;">${
                            isSavedMistake
-                             ? isCloudEnabled
-                               ? '✓ 已记入云端错题本与待巩固（Box 0，7 题后再次回炉）'
-                               : '✓ 已自动收录至本地错题本与待巩固（Box 0，7 题后再次回炉）'
+                             ? `✓ 已记入${isCloudEnabled ? '云端' : '本地'}错题本与待巩固（Box 0，7 题后再次回炉）`
                              : '正在保存错题…'
                          }</div>`
                        : `<div class="muted" style="margin-top:6px;">✓ 已保存在本机错题本与待巩固（Box 0，刷新不丢失）</div>
@@ -2672,6 +3561,7 @@ function renderMock() {
   const p2End = secOff.p3;
   const p3End = secOff.p4;
   const p4End = m.questions.length;
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 639;
 
   const resultHtml = m.submitted && m.result
     ? `<div class="subcard stack" style="border-color:var(--primary);">
@@ -2684,7 +3574,9 @@ function renderMock() {
              ${
                m.savedToCloud
                  ? `<span class="badge">${isCloudEnabled ? '✓ 成绩与错题已云端保存' : '✓ 成绩与错题已本地保存'}</span>`
-                 : `<button class="btn btn-primary" data-action="save-mock-cloud">${isCloudEnabled ? 'Google 登录保存成绩与错题' : '保存到本地记录'}</button>`
+                 : m.savingToCloud
+                 ? `<button class="btn btn-primary" data-action="save-mock-cloud" disabled>${isCloudEnabled ? '正在保存至云端…' : '正在保存…'}</button>`
+                 : `<button class="btn btn-primary" data-action="save-mock-cloud">${isCloudEnabled ? (state.user ? '重试保存成绩与错题' : 'Google 登录保存成绩与错题') : '保存到本地记录'}</button>`
              }
            </div>
          </div>
@@ -2718,30 +3610,59 @@ function renderMock() {
     })
     .join('');
 
-  const mockActivePara = m.submitted ? cur.evidence_para : m.highlightPara;
+  // Fix #39#20: allow manual para jump post-submit while defaulting to cur.evidence_para on question change
+  const mockActivePara = m.highlightPara >= 0 ? m.highlightPara : m.submitted ? cur.evidence_para : -1;
   const mockParaChipsHtml = cur.passage
     ? cur.passage.paragraphs
-        .map(
-          (_, pi) =>
-            `<button class="para-jump-btn ${mockActivePara === pi ? 'active' : ''}" data-mock-para-jump="${pi}">[${pi + 1}]</button>`
-        )
+        .map((_, pi) => {
+          const role = cur.passage.paraRoles?.[pi] || '';
+          return `<button class="para-jump-btn ${mockActivePara === pi ? 'active' : ''}" data-mock-para-jump="${pi}">[${pi + 1}]${esc(role)}</button>`;
+        })
         .join('')
     : '';
 
+  // P1/P2/P3 quick-jump chips in Mock Part IV
+  const mockP4Starts = [];
+  if (cur.sec === 4) {
+    const seenP = new Set();
+    m.questions.forEach((mq, qi) => {
+      if (mq.sec === 4) {
+        const mpi = Number.isFinite(Number(mq.mockPassageIdx)) ? Number(mq.mockPassageIdx) : mq.passageIdx;
+        if (!seenP.has(mpi)) {
+          seenP.add(mpi);
+          mockP4Starts.push({ mpi, startIdx: qi, label: `P${mockP4Starts.length + 1}` });
+        }
+      }
+    });
+  }
+  const curMockPassageKey = Number.isFinite(Number(cur.mockPassageIdx)) ? Number(cur.mockPassageIdx) : cur.passageIdx;
+  const mockP4JumpHtml =
+    mockP4Starts.length > 1
+      ? mockP4Starts
+          .map(
+            (ps) =>
+              `<button class="para-jump-btn ${ps.mpi === curMockPassageKey ? 'active' : ''}" data-mock-pjump="${ps.startIdx}" title="跳至阅读 ${ps.label}">${ps.label}</button>`
+          )
+          .join('')
+      : '';
+
   const passageHtml = cur.passage
     ? `<article class="subcard sticky-passage">
-         <div class="row-between" style="margin-bottom:8px;">
+         <div class="row-between" style="margin-bottom:8px;gap:6px;">
            <h3 style="margin:0;font-size:14.5px;">${esc(cur.passage.title)}</h3>
            ${
              m.submitted
-               ? `<button class="btn btn-sm ${m.showPassageZh ? 'btn-soft' : ''}" data-action="toggle-mock-passage-zh">${m.showPassageZh ? '隐藏原文翻译' : '显示原文翻译'}</button>`
+               ? `<div class="row-gap" style="flex-shrink:0;">
+                    <button class="btn btn-sm ${m.showSignals ? 'btn-soft' : ''}" data-action="toggle-mock-signals">🔍 信号词</button>
+                    <button class="btn btn-sm ${m.showPassageZh ? 'btn-soft' : ''}" data-action="toggle-mock-passage-zh">${m.showPassageZh ? '藏译文' : '译文'}</button>
+                  </div>`
                : ''
            }
          </div>
          ${cur.passage.paragraphs
            .map(
              (p, pi) => `
-               <p class="para ${mockActivePara === pi ? 'hl' : ''}" data-para-idx="${pi}">${esc(p)}</p>
+               <p class="para ${mockActivePara === pi ? 'hl' : ''}" data-para-idx="${pi}">${highlightReadingSignals(p, m.submitted && m.showSignals, esc)}</p>
                ${m.submitted && m.showPassageZh && cur.passage.paragraphsZh?.[pi] ? `<p class="para-zh">${esc(cur.passage.paragraphsZh[pi])}</p>` : ''}
              `
            )
@@ -2750,27 +3671,26 @@ function renderMock() {
     : '';
 
   const optsHtml = cur.options
-    .map((o, oi) => {
-      let cls = 'opt-btn';
-      if (m.submitted) {
-        if (o === cur.answer) cls += ' correct';
-        else if (o === chosen) cls += ' wrong';
-      } else if (o === chosen) {
-        cls += ' selected';
-      }
-      const synBadge = cur.part === 'p2' && m.submitted && o !== cur.answer ? '<span class="syn-tag">同义群</span>' : '';
-      return `<button class="${cls}" data-mopt="${esc(o)}" data-mopt-idx="${oi}" ${m.submitted ? 'disabled' : ''}>
-        <span class="opt-letter">${String.fromCharCode(65 + oi)}</span>
-        <span>${esc(o)}</span>
-        ${synBadge}
-      </button>`;
-    })
+    .map((o, oi) =>
+      renderOptionRowHtml({
+        q: cur,
+        opt: o,
+        idx: oi,
+        done: m.submitted,
+        selectedOpt: chosen,
+        btnDataAttrs: `data-mopt="${esc(o)}" data-mopt-idx="${oi}"`,
+        elimCtx: 'mock',
+        elimKey: String(m.idx),
+        allowElim: true,
+      })
+    )
     .join('');
 
+  const mockMetaLabel = m.submitted && cur.part === 'p4' && cur.qType ? `${cur.meta} · ${cur.qType}` : cur.meta;
   const questionPanelHtml = `
     <div class="subcard stack">
       <div class="row-between muted">
-        <span>第 ${m.idx + 1}/${m.questions.length} 题 · ${esc(cur.meta)}</span>
+        <span>第 ${m.idx + 1}/${m.questions.length} 题 · ${esc(mockMetaLabel)}</span>
         <span class="mono"><strong>${cur.pts} 分</strong></span>
       </div>
       ${cur.part !== 'p2' ? `<div class="muted mobile-hide">${highlightNegationHtml(esc(cur.instruction))}</div>` : ''}
@@ -2783,6 +3703,11 @@ function renderMock() {
     ${
       m.submitted
         ? `<div class="feedback ${chosen === cur.answer ? 'ok' : 'bad'}">
+             ${renderRapidMemoryFeedbackHtml(cur, {
+               ok: chosen === cur.answer,
+               selectedOpt: chosen,
+               isBox0: chosen !== cur.answer,
+             })}
              <strong>${chosen === cur.answer ? `✓ 正确 (+${cur.pts}分)` : `✗ 错误（你的选择：${esc(chosen || '未作答')}）`}</strong> · ${esc(cur.explain)}
              ${renderCrossPartStrip(cur.id)}
            </div>`
@@ -2798,10 +3723,10 @@ function renderMock() {
 
   const mockNewArmed = state.confirmGuardKey === 'mock-new';
   const mockBodyInner = cur.passage
-    ? `<div class="reading-drawer-wrap ${m.showPassage ? '' : 'passage-collapsed'}">
+    ? `<div class="reading-drawer-wrap mock-reading-wrap ${m.showPassage ? '' : 'passage-collapsed'}">
          <div class="reading-drawer-bar">
            <div class="para-jump-chips">
-             <span class="muted" style="font-size:11.5px;margin-right:2px;">段落</span>
+             ${mockP4JumpHtml}
              ${mockParaChipsHtml}
            </div>
            <button class="btn btn-sm" data-action="toggle-mock-passage">${m.showPassage ? '收起原文' : '展开原文'}</button>
@@ -2809,6 +3734,8 @@ function renderMock() {
          <div class="reading-grid">${passageHtml}<div class="stack">${questionPanelHtml}</div></div>
        </div>`
     : questionPanelHtml;
+
+  const navCollapsedMobile = isMobileViewport && !!cur.passage && !m.mobileNavOpen;
 
   return `
     <section class="card stack-lg ${isOneScreenMock ? 'one-screen-card' : isReadingSplitMock ? 'reading-one-screen' : ''}">
@@ -2823,8 +3750,8 @@ function renderMock() {
             <span class="muted mono mobile-only">${answeredCount}/${m.questions.length}</span>
           </div>
           <div class="row-gap">
-            <button class="btn btn-sm ${m.weakWeighted ? 'btn-soft' : ''}" data-action="mock-toggle-weak" title="错题4× · 不稳/到期3× · 未刷2× · 已会1×">🎯 ${m.weakWeighted ? '薄弱加权:开' : '薄弱加权组卷'}</button>
-            <button class="btn btn-sm" data-action="mock-pause">${m.running ? '暂停' : '继续'}</button>
+            <button class="btn btn-sm ${m.weakWeighted ? 'btn-soft' : ''}" data-action="mock-toggle-weak" title="错题4× · 不稳/到期3× · 未刷2× · 已会1×">🎯 ${m.weakWeighted ? '薄弱:开' : '薄弱加权'}</button>
+            <button class="btn btn-sm" data-action="mock-pause" ${m.submitted ? 'disabled' : ''}>${m.running ? '暂停' : '继续'}</button>
             <button class="btn btn-sm ${mockNewArmed ? 'btn-danger' : ''}" data-action="mock-new">${mockNewArmed ? '确认换新卷?' : '换新卷'}</button>
             ${submitBtnHtml}
           </div>
@@ -2833,7 +3760,16 @@ function renderMock() {
 
       ${resultHtml}
 
-      <div class="stack">
+      ${
+        cur.passage
+          ? `<div class="mock-nav-toggle-bar mobile-only">
+               <button type="button" class="btn btn-sm" data-action="mock-toggle-nav">📋 题卡 ${answeredCount}/${m.questions.length} ${m.mobileNavOpen ? '▴' : '▾'}</button>
+               <span class="muted mono" style="font-size:12px;">第 ${m.idx + 1}/${m.questions.length} 题</span>
+             </div>`
+          : ''
+      }
+
+      <div class="stack mock-nav-panel ${navCollapsedMobile ? 'is-collapsed' : ''}">
         <div class="row-between">
           <div class="scroll-row">
             ${p1End > secOff.p1 ? `<button class="pill ${cur.sec === 1 ? 'active' : ''}" data-msec="${secOff.p1}">Part I (${secOff.p1 + 1}-${p1End})</button>` : ''}
@@ -2846,13 +3782,16 @@ function renderMock() {
         <div class="nav-dots">${dotsHtml}</div>
       </div>
 
-      <div class="one-screen-body">
+      <div class="one-screen-body" id="${cur.passage ? 'mock-reading-body' : 'mock-swipe-body'}">
         ${mockBodyInner}
       </div>
 
       <div class="row-between one-screen-footer">
         <button class="btn" data-action="mock-prev">← 上一题</button>
-        <button class="btn" data-action="mock-flag">${m.flags[m.idx] ? '⚑ 已标记' : '⚑ 标记'}</button>
+        <div class="footer-tools">
+          <button class="btn btn-sm footer-tool-btn" data-action="mock-speak" title="朗读英文 (R)" aria-label="朗读英文">🔊</button>
+          <button class="btn btn-sm" data-action="mock-flag">${m.flags[m.idx] ? '⚑ 已标记' : '⚑ 标记'}</button>
+        </div>
         <button class="btn btn-primary" data-action="mock-next">下一题 →</button>
       </div>
     </section>
@@ -2865,7 +3804,10 @@ function startMicroSprint() {
   cancelMockSubmitConfirm();
   stopMemoAutoPlay();
   stopWbP6Timer();
+  stopReadingTimer();
+  pauseMockIfLeaving('sprint');
   clearConfirmGuard();
+  state.consoleOpen = false;
 
   const dueIds = getDueSrsIds(state.drillMastered, state.drillSrsMeta);
   const activeMistakes = getActiveMistakesMap();
@@ -2878,6 +3820,7 @@ function startMicroSprint() {
   );
   const allP123Ids = [...BANK.part1, ...BANK.part2, ...BANK.part3].map((x) => x.id);
   const unseenIds = allP123Ids.filter((id) => !state.drillMastered[id]);
+  const { contagionQids, core48hAll } = getContagionAndCore48h();
 
   let queue = buildMicroSprintQueue({
     dueIds,
@@ -2885,6 +3828,9 @@ function startMicroSprint() {
     uncertainIds,
     unseenIds,
     crossPartMap: BANK_CATALOG.crossPart,
+    contagionQids,
+    core48hIds: core48hAll,
+    core48hOnly: !!state.sprintCore48hOnly,
     lookupQuestionById,
     shuffleFn: shuffle,
     size: 15,
@@ -2893,12 +3839,13 @@ function startMicroSprint() {
   // If user has mastered almost everything (<15 items), top up with shuffled P1–P3 review items
   if (queue.length < 15) {
     const existing = new Set(queue.map((q) => q.id));
-    for (const id of shuffle(allP123Ids)) {
+    const topUpPool = state.sprintCore48hOnly && core48hAll.size ? [...core48hAll] : allP123Ids;
+    for (const id of shuffle(topUpPool)) {
       if (queue.length >= 15) break;
       if (existing.has(id)) continue;
       const q = lookupQuestionById(id);
       if (q && ['p1', 'p2', 'p3'].includes(q.part)) {
-        queue.push({ ...q, id: q.id || id, sprintTag: '🎯全库巩固', sprintTagType: 'new' });
+        queue.push({ ...q, id: q.id || id, sprintTag: state.sprintCore48hOnly ? '🔥48h核心' : '🎯全库巩固', sprintTagType: state.sprintCore48hOnly ? 'super' : 'new' });
         existing.add(id);
       }
     }
@@ -2909,10 +3856,14 @@ function startMicroSprint() {
     queue,
     idx: 0,
     selected: null,
+    answers: {},
+    outcomes: {},
+    eliminated: {},
     showZh: false,
     showHint: false,
     usedHint: false,
     startedAt: Date.now(),
+    finishedAt: 0,
     questionShownAt: Date.now(),
     correctCount: 0,
     wrongCount: 0,
@@ -2929,38 +3880,42 @@ function advanceSprint(delta) {
   if (delta < 0) {
     if (sp.idx <= 0) return;
     sp.idx -= 1;
-    sp.selected = null;
+    // Fix #39#14: restore per-index answer read-only so back-button never re-scores or double-counts
+    sp.selected = sp.answers[sp.idx] ?? null;
+    sp.lastOutcome = sp.outcomes[sp.idx] ?? null;
     sp.showZh = false;
     sp.showHint = false;
     sp.usedHint = false;
-    sp.lastOutcome = null;
     sp.questionShownAt = Date.now();
     render();
     return;
   }
   if (sp.idx + 1 >= sp.queue.length) {
     sp.finished = true;
+    if (!sp.finishedAt) sp.finishedAt = Date.now();
+    fx('win');
     render();
     return;
   }
   sp.idx += 1;
-  sp.selected = null;
+  sp.selected = sp.answers[sp.idx] ?? null;
+  sp.lastOutcome = sp.outcomes[sp.idx] ?? null;
   sp.showZh = false;
   sp.showHint = false;
   sp.usedHint = false;
-  sp.lastOutcome = null;
   sp.questionShownAt = Date.now();
   render();
 }
 
 async function answerSprint(opt) {
   const sp = state.sprint;
-  if (sp.selected !== null || sp.finished) return;
+  if (sp.answers[sp.idx] !== undefined || sp.selected !== null || sp.finished) return;
   cancelDrillAutoNext();
   const q = sp.queue[sp.idx];
   if (!q) return;
 
   sp.selected = opt;
+  sp.answers[sp.idx] = opt;
   const ok = opt === q.answer;
   const elapsedMs = Math.max(0, Date.now() - (sp.questionShownAt || Date.now()));
   const usedHint = !!(sp.usedHint || sp.showZh || sp.showHint);
@@ -2969,6 +3924,7 @@ async function answerSprint(opt) {
 
   bumpDailyAll(1);
   if (ok) {
+    fx('ok');
     sp.correctCount += 1;
     if (usedHint) {
       recordDrillSrs(q.id, 'hint');
@@ -2983,25 +3939,34 @@ async function answerSprint(opt) {
       recordDrillSrs(q.id, 'cold-pass');
       sp.lastOutcome = 'pass';
     }
-    // If this was a mistake item and answered cleanly without hint, apply 2-pass guard for stubborn mistakes
-    if (!usedHint && q.sprintTagType === 'mistake') {
+    // If this was a mistake item (or w=1 legacy mistake) and answered cleanly without hint, apply 2-pass guard for stubborn mistakes
+    if (!usedHint && !hesitant) {
       const mRec = getActiveMistakesMap()[q.id];
       if (mRec) {
-        if ((mRec.wrongCount || 1) >= 2 && !state.stubbornPassOnce[q.id]) {
-          state.stubbornPassOnce[q.id] = true;
-          recordDrillSrs(q.id, 'requeue-pass');
-          sp.lastOutcome = 'stubborn-first';
+        if ((mRec.wrongCount || 1) >= 2) {
+          if (q.sprintTagType === 'mistake') {
+            if (!state.stubbornPassOnce[q.id]) {
+              state.stubbornPassOnce[q.id] = true;
+              recordDrillSrs(q.id, 'requeue-pass');
+              sp.lastOutcome = 'stubborn-first';
+            } else {
+              removeMistakeDoc(q.id);
+            }
+          }
         } else {
           removeMistakeDoc(q.id);
         }
       }
     }
   } else {
+    fx('bad');
     sp.wrongCount += 1;
     recordDrillSrs(q.id, 'wrong');
     recordLocalMistake(q);
     sp.lastOutcome = 'wrong';
   }
+  sp.outcomes[sp.idx] = sp.lastOutcome;
+  maybeAutoSpeakReveal(q);
 
   const shouldAutoNext = ok && !usedHint && !hesitant && state.drillAutoNext;
   state.drillAutoNextPending = shouldAutoNext;
@@ -3021,7 +3986,7 @@ async function answerSprint(opt) {
       if (state.mode === 'sprint' && !state.sprint.finished && state.sprint.idx === expectedIdx && state.sprint.selected !== null) {
         advanceSprint(1);
       }
-    }, 650);
+    }, getAutoNextDelayMs());
   }
 
   if (canPersistPersonalData()) {
@@ -3039,14 +4004,15 @@ function renderSprint() {
   if (!sp.queue.length || sp.finished) {
     const total = sp.correctCount + sp.wrongCount;
     const acc = total ? Math.round((sp.correctCount / total) * 100) : 0;
-    const elapsedSecs = Math.max(1, Math.round((Date.now() - (sp.startedAt || Date.now())) / 1000));
+    const endTs = sp.finishedAt || Date.now();
+    const elapsedSecs = Math.max(1, Math.round((endTs - (sp.startedAt || endTs)) / 1000));
     const plan = getCountdownPlan();
     return `
       <section class="card stack-lg one-screen-card">
         <div class="sprint-summary">
           <div style="font-size:32px;">${acc >= 80 ? '🏆' : acc >= 60 ? '⚡' : '🔥'}</div>
           <strong style="font-size:18px;">5 分钟弱项微冲刺完成！</strong>
-          <div class="muted">本局优先扫清了到期防遗忘、错题、不稳题与跨卷母词，今日配额已推进至 <strong>${plan.todayDone}/${plan.dailyTarget}</strong>。</div>
+          <div class="muted">本局已按均衡配额覆盖 P1/P2/P3 到期、错题、跨卷错词与核心母词，今日配额推进至 <strong>${plan.todayDone}/${plan.dailyTarget}</strong>。</div>
           <div class="sprint-summary-grid">
             <div class="kpi-box"><div class="kpi-lbl">答对 / 总题</div><div class="kpi-val" style="color:var(--success);">${sp.correctCount}/${total}</div></div>
             <div class="kpi-box"><div class="kpi-lbl">正确率</div><div class="kpi-val">${acc}%</div></div>
@@ -3054,6 +4020,7 @@ function renderSprint() {
           </div>
           <div class="row-gap" style="margin-top:6px;">
             <button class="btn btn-primary" data-action="sprint-restart">⚡ 再来 1 局 (15题)</button>
+            <button class="btn ${state.sprintCore48hOnly ? 'btn-soft' : ''}" data-action="sprint-toggle-core48h">🔥 48h精华池:${state.sprintCore48hOnly ? '开' : '关'}</button>
             <button class="btn" data-mode="drill">返回专项刷题</button>
             <button class="btn btn-soft" data-mode="stats">查看提分分析</button>
           </div>
@@ -3085,11 +4052,12 @@ function renderSprint() {
     <section class="card stack-lg one-screen-card">
       <div class="sprint-banner">
         <div class="row-gap">
-          <span>⚡ 5分钟弱项混刷</span>
+          <span>⚡ 5分冲刺</span>
           <span class="mono">${sp.idx + 1}/${sp.queue.length}</span>
           <span class="sprint-tag tag-${esc(q.sprintTagType || 'new')}">${esc(q.sprintTag || '冲刺')}</span>
         </div>
         <div class="row-gap">
+          <button class="btn btn-sm ${state.sprintCore48hOnly ? 'btn-soft' : ''}" data-action="sprint-toggle-core48h" title="仅从 48h 高危精华池抽取冲刺题">🔥 48h池${state.sprintCore48hOnly ? ':开' : ''}</button>
           <span class="mono" style="color:var(--success);">✓${sp.correctCount}</span>
           ${sp.wrongCount ? `<span class="mono" style="color:var(--error);">✗${sp.wrongCount}</span>` : ''}
           <button class="btn btn-sm" data-mode="drill">退出</button>
@@ -3106,6 +4074,7 @@ function renderSprint() {
             <div class="row-gap">
               <span class="badge badge-muted">${esc(q.meta)}</span>
               ${renderSrsBadge(q.id)}
+              ${q.part === 'p2' || q.part === 'p3' ? renderContagionBadge(q.id) : ''}
             </div>
           </div>
           ${q.part !== 'p2' ? `<div class="muted mobile-hide">${highlightNegationHtml(esc(q.instruction || ''))}</div>` : ''}
@@ -3114,30 +4083,37 @@ function renderSprint() {
             ${!done && q.promptZh ? `<div class="prompt-hint-cue">${sp.showZh ? '💡 点题干收起提示' : '💡 实在想不出？点题干或底部 💡 看提示'}</div>` : ''}
           </div>
           ${done ? renderPromptZh(q.promptZh, false) : sp.showZh ? renderPromptZh(q.promptZh, true) : ''}
-          ${q.clue && sp.showHint ? `<div class="muted">原书替换提示：<strong>${esc(q.clue)}</strong></div>` : ''}
+          ${q.clue && sp.showHint && !done ? `<div class="muted">原书替换提示：<strong>${esc(q.clue)}</strong></div>` : ''}
         </div>
 
         <div class="opt-grid">
           ${(q.options || q._options || [])
-            .map((o, i) => {
-              let cls = 'opt-btn';
-              if (done) {
-                if (o === q.answer) cls += ' correct';
-                else if (o === sp.selected) cls += ' wrong';
-              }
-              const synBadge = q.part === 'p2' && done && o !== q.answer ? '<span class="syn-tag">同义群</span>' : '';
-              return `<button class="${cls}" data-spopt="${esc(o)}" data-spidx="${i}" ${done ? 'disabled' : ''}>
-                <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
-                <span>${esc(o)}</span>
-                ${synBadge}
-              </button>`;
-            })
+            .map((o, i) =>
+              renderOptionRowHtml({
+                q,
+                opt: o,
+                idx: i,
+                done,
+                selectedOpt: sp.selected,
+                btnDataAttrs: `data-spopt="${esc(o)}" data-spidx="${i}"`,
+                elimCtx: 'sprint',
+                elimKey: String(sp.idx),
+                allowElim: true,
+              })
+            )
             .join('')}
         </div>
 
         ${
           done
             ? `<div class="feedback ${ok ? 'ok' : 'bad'}" data-action="pause-autonext">
+                 ${renderRapidMemoryFeedbackHtml(q, {
+                   ok,
+                   selectedOpt: sp.selected,
+                   hesitant: sp.lastOutcome === 'hesitant',
+                   usedHint: sp.lastOutcome === 'hint',
+                   isBox0: isUncertainQ,
+                 })}
                  <strong>${ok ? '✓ 回答正确！' : '✗ 回答错误'}</strong> ${esc(q.explain)}
                  ${outcomeNote ? `<div style="margin-top:5px;font-size:12px;color:${ok && sp.lastOutcome !== 'hint' && sp.lastOutcome !== 'hesitant' ? 'var(--success)' : 'var(--warning)'};font-weight:600;">${outcomeNote}</div>` : ''}
                  ${renderCrossPartStrip(q.id)}
@@ -3179,7 +4155,32 @@ function getDueSrsItemsList() {
     .filter(Boolean);
 }
 
+function getSortedMistakesList(activeMistakes = getActiveMistakesMap()) {
+  // Prioritize stubborn (w>=2) and non-P1 (P2/P3/P4) mistakes ahead of legacy w=1 Part I items
+  return Object.values(activeMistakes).sort((a, b) => {
+    const aStub = (a.wrongCount || 1) >= 2 ? 1 : 0;
+    const bStub = (b.wrongCount || 1) >= 2 ? 1 : 0;
+    const aNonP1 = a.part !== 'p1' ? 1 : 0;
+    const bNonP1 = b.part !== 'p1' ? 1 : 0;
+    const aTier = aStub * 2 + aNonP1;
+    const bTier = bStub * 2 + bNonP1;
+    if (bTier !== aTier) return bTier - aTier;
+    return (b.wrongCount || 1) - (a.wrongCount || 1);
+  });
+}
+
+function getFilteredMistakesList(allSorted = getSortedMistakesList()) {
+  return allSorted.filter((m) => {
+    if (state.mistakesPartFilter !== 'all' && m.part !== state.mistakesPartFilter) return false;
+    if (state.mistakesStubbornOnly && (m.wrongCount || 1) < 2) return false;
+    return true;
+  });
+}
+
 function startUncertainRetest() {
+  pauseMockIfLeaving('mistakes');
+  stopReadingTimer();
+  state.consoleOpen = false;
   const items = getUncertainItemsList();
   if (!items.length) {
     state.mode = 'mistakes';
@@ -3193,15 +4194,23 @@ function startUncertainRetest() {
     queue: shuffle(items),
     idx: 0,
     selected: null,
+    answers: {},
+    statuses: {},
+    eliminated: {},
     showZh: false,
     usedHint: false,
     showPassage: true,
+    showPassageZh: false,
+    highlightPara: -1,
     lastStatus: '',
   };
   render();
 }
 
 function startSrsDueRetest() {
+  pauseMockIfLeaving('mistakes');
+  stopReadingTimer();
+  state.consoleOpen = false;
   const items = getDueSrsItemsList();
   if (!items.length) {
     state.mode = 'mistakes';
@@ -3215,18 +4224,60 @@ function startSrsDueRetest() {
     queue: items,
     idx: 0,
     selected: null,
+    answers: {},
+    statuses: {},
+    eliminated: {},
     showZh: false,
     usedHint: false,
     showPassage: true,
+    showPassageZh: false,
+    highlightPara: -1,
     lastStatus: '',
   };
+  render();
+}
+
+function advanceMistakeDrill(delta) {
+  const md = state.mistakeDrill;
+  if (!md.active || !md.queue.length) return;
+  if (delta < 0) {
+    if (md.idx <= 0) return;
+    md.idx -= 1;
+    // Fix #39#14: restore per-index selection read-only so back button never re-scores or bypasses stubborn guard
+    md.selected = md.answers[md.idx] ?? null;
+    md.lastStatus = md.statuses[md.idx] ?? '';
+    md.showZh = false;
+    md.usedHint = false;
+    md.highlightPara = -1;
+    render();
+    return;
+  }
+  // Fix #39#3: flip md.active = false IMMEDIATELY when finishing last card so render() never leaves body.one-screen-mode stuck!
+  if (md.idx + 1 >= md.queue.length) {
+    md.active = false;
+    md.idx = md.queue.length;
+    md.selected = null;
+    md.showZh = false;
+    md.usedHint = false;
+    md.highlightPara = -1;
+    md.lastStatus = '';
+    render();
+    return;
+  }
+  md.idx += 1;
+  md.selected = md.answers[md.idx] ?? null;
+  md.lastStatus = md.statuses[md.idx] ?? '';
+  md.showZh = false;
+  md.usedHint = false;
+  md.highlightPara = -1;
   render();
 }
 
 function renderCompactEmergencyRow(item, badgeText) {
   const qid = item.questionId || item.id;
   const open = !!state.mistakesOpenRows[qid];
-  const promptPreview = item.part === 'p2' ? `${(item._options || []).join(' / ') || item.prompt}` : item.prompt;
+  const p2Opts = getMistakeDisplayOptions(item);
+  const promptPreview = item.part === 'p2' && p2Opts.length ? p2Opts.join(' / ') : item.prompt;
   return `
     <div class="compact-emergency-row ${open ? 'is-open' : ''}" data-compact-row="${esc(qid)}" role="button" tabindex="0">
       <div class="compact-emergency-head">
@@ -3247,17 +4298,12 @@ function renderCompactEmergencyRow(item, badgeText) {
 }
 
 function renderMistakes() {
-  const uncertainList = getUncertainItemsList();
-  const dueList = getDueSrsItemsList();
-  const activeMistakes = getActiveMistakesMap();
-
-  if (state.mistakeDrill.active && state.mistakeDrill.queue.length) {
+  // Fix #39#19: active retest early return runs BEFORE expensive getUncertainItemsList() / getDueSrsItemsList()
+  if (state.mistakeDrill.active && state.mistakeDrill.queue.length && state.mistakeDrill.idx < state.mistakeDrill.queue.length) {
     const md = state.mistakeDrill;
-    if (md.idx >= md.queue.length) {
-      state.mistakeDrill.active = false;
-      return renderMistakes();
-    }
-    const item = md.queue[md.idx];
+    const rawItem = md.queue[md.idx];
+    const bankEnriched = rawItem.part === 'p3' && !rawItem.clue ? lookupQuestionById(rawItem.questionId) : null;
+    const item = bankEnriched ? { ...bankEnriched, ...rawItem, clue: bankEnriched.clue, _options: rawItem._options } : rawItem;
     const done = md.selected !== null;
     const ok = md.selected === item.answer;
     const isUncertainMode = md.mode === 'uncertain';
@@ -3266,21 +4312,38 @@ function renderMistakes() {
     const markedUncertain = !!state.drillUncertain[item.questionId];
     const isStarred = isQuestionStarred(item.questionId);
 
-    // For Part IV mistakes/uncertain/due items, look up source passage so user can answer with passage!
+    // For Part IV mistakes/uncertain/due items, look up source passage with [1]-[4] jump chips & post-answer zh toggle
     const p4Hit = item.part === 'p4' ? findPart4ByQuestionId(item.questionId) : null;
+    const mdActivePara = md.highlightPara >= 0 ? md.highlightPara : done && p4Hit ? p4Hit.q.evidence_para : -1;
+    const p4ParaChips = p4Hit
+      ? p4Hit.passage.paragraphs
+          .map((_, pi) => {
+            const role = p4Hit.passage.paraRoles?.[pi] || '';
+            return `<button type="button" class="para-jump-btn ${mdActivePara === pi ? 'active' : ''}" data-md-para-jump="${pi}">[${pi + 1}]${esc(role)}</button>`;
+          })
+          .join('')
+      : '';
     const p4PassageBoxHtml = p4Hit
       ? `<div class="wb-card">
            <div class="row-between">
              <strong style="font-size:13.5px;">📖 ${esc(p4Hit.passage.title)}</strong>
-             <button class="btn btn-sm" data-action="md-toggle-passage">${md.showPassage ? '收起原文' : '展开原文'}</button>
+             <div class="row-gap">
+               ${done && p4Hit.passage.paragraphsZh ? `<button class="btn btn-sm ${md.showPassageZh ? 'btn-soft' : ''}" data-action="md-toggle-passage-zh">${md.showPassageZh ? '藏译文' : '译文'}</button>` : ''}
+               <button class="btn btn-sm" data-action="md-toggle-passage">${md.showPassage ? '收起原文' : '展开原文'}</button>
+             </div>
            </div>
            ${
              md.showPassage
-               ? `<div class="wb-source-box">
+               ? `<div class="para-jump-chips" style="margin-bottom:4px;">${p4ParaChips}</div>
+                  <div class="wb-source-box" id="md-p4-source-box">
                     ${p4Hit.passage.paragraphs
                       .map(
                         (para, pi) =>
-                          `<p class="para ${done && pi === p4Hit.q.evidence_para ? 'hl' : ''}" style="margin:0 0 8px;">${esc(para)}</p>`
+                          `<p class="para ${mdActivePara === pi ? 'hl' : ''}" data-para-idx="${pi}" style="margin:0 0 8px;">${esc(para)}</p>${
+                            done && md.showPassageZh && p4Hit.passage.paragraphsZh?.[pi]
+                              ? `<p class="para-zh" style="margin:0 0 8px;">${esc(p4Hit.passage.paragraphsZh[pi])}</p>`
+                              : ''
+                          }`
                       )
                       .join('')}
                   </div>`
@@ -3325,6 +4388,7 @@ function renderMistakes() {
               ${modeBadgeText} ${md.idx + 1}/${md.queue.length} · ${esc(item.meta)}
             </span>
             ${item.wrongCount >= 2 && !isUncertainMode && !isDueMode ? `<span class="badge" style="background:var(--error-soft);color:var(--error);">错 ${item.wrongCount} 次 · 需连对 2 次</span>` : ''}
+            ${item.part === 'p2' || item.part === 'p3' ? renderContagionBadge(item.questionId) : ''}
           </div>
           <button class="btn btn-sm" data-action="md-exit">返回列表</button>
         </div>
@@ -3340,26 +4404,35 @@ function renderMistakes() {
           </div>
 
           <div class="opt-grid">
-            ${item._options
-              .map((o, i) => {
-                let cls = 'opt-btn';
-                if (done) {
-                  if (o === item.answer) cls += ' correct';
-                  else if (o === md.selected) cls += ' wrong';
-                }
-                const synBadge = item.part === 'p2' && done && o !== item.answer ? '<span class="syn-tag">同义群</span>' : '';
-                return `<button class="${cls}" data-mdopt="${esc(o)}" data-mdidx="${i}" ${done ? 'disabled' : ''}>
-                  <span class="opt-letter">${String.fromCharCode(65 + i)}</span>
-                  <span>${esc(o)}</span>
-                  ${synBadge}
-                </button>`;
-              })
+            ${(item._options || [])
+              .map((o, i) =>
+                renderOptionRowHtml({
+                  q: { ...item, id: item.questionId },
+                  opt: o,
+                  idx: i,
+                  done,
+                  selectedOpt: md.selected,
+                  btnDataAttrs: `data-mdopt="${esc(o)}" data-mdidx="${i}"`,
+                  elimCtx: 'md',
+                  elimKey: String(md.idx),
+                  allowElim: item.part !== 'p1',
+                })
+              )
               .join('')}
           </div>
 
           ${
             done
               ? `<div class="feedback ${ok ? 'ok' : 'bad'}">
+                   ${renderRapidMemoryFeedbackHtml(
+                     { ...item, id: item.questionId },
+                     {
+                       ok,
+                       selectedOpt: md.selected,
+                       usedHint: md.usedHint,
+                       isBox0: true,
+                     }
+                   )}
                    <strong>${esc(fbHeadline)}</strong> ${esc(item.explain)}
                    ${renderCrossPartStrip(item.questionId)}
                    ${
@@ -3384,13 +4457,26 @@ function renderMistakes() {
             <button class="btn btn-sm footer-tool-btn btn-star ${isStarred ? 'starred' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}" data-toggle-qstar="${esc(item.questionId)}" title="${isStarred ? '取消星标' : '星标重点'}">${isStarred ? '⭐' : '☆'}</button>
             <button class="btn btn-sm footer-tool-btn ${markedUncertain ? 'btn-warn' : ''}" data-action="md-mark-uncertain" title="标为不稳 (U)">🎲</button>
           </div>
-          <button class="btn btn-primary" style="flex:1;max-width:168px;" data-action="md-next">${isDueMode ? '下一道到期 →' : isUncertainMode ? '下一道复测 →' : '下一道错题 →'}</button>
+          <button class="btn btn-primary" style="flex:1;max-width:168px;" data-action="md-next">${md.idx + 1 >= md.queue.length ? '完成复测 →' : isDueMode ? '下一道到期 →' : isUncertainMode ? '下一道复测 →' : '下一道错题 →'}</button>
         </div>
       </section>
     `;
   }
 
-  const list = Object.values(activeMistakes).sort((a, b) => (b.wrongCount || 1) - (a.wrongCount || 1));
+  // Ensure stale active flag is cleared if queue was exhausted
+  if (state.mistakeDrill.active) state.mistakeDrill.active = false;
+
+  const uncertainList = getUncertainItemsList();
+  const dueList = getDueSrsItemsList();
+  const activeMistakes = getActiveMistakesMap();
+  const allList = getSortedMistakesList(activeMistakes);
+  const partCounts = { p1: 0, p2: 0, p3: 0, p4: 0 };
+  let stubbornCount = 0;
+  for (const m of allList) {
+    if (partCounts[m.part] !== undefined) partCounts[m.part] += 1;
+    if ((m.wrongCount || 1) >= 2) stubbornCount += 1;
+  }
+  const list = getFilteredMistakesList(allList);
   const compact = state.mistakesCompactMode;
 
   const emergencyBarHtml = `
@@ -3398,7 +4484,7 @@ function renderMistakes() {
       <div class="row-between">
         <div class="row-gap">
           <strong style="font-size:14.5px;">急救复测中心</strong>
-          <span class="badge badge-muted">到期 ${dueList.length} · 不稳 ${uncertainList.length} · 错题 ${list.length}</span>
+          <span class="badge badge-muted">到期 ${dueList.length} · 不稳 ${uncertainList.length} · 错题 ${allList.length}</span>
         </div>
         <div class="row-gap">
           <button class="btn btn-sm ${compact ? 'btn-soft' : ''}" data-action="toggle-emergency-compact">🚑 ${compact ? '退出精简视图' : '考前急救精简视图'}</button>
@@ -3423,8 +4509,10 @@ function renderMistakes() {
              : `<div class="stack">
                   ${dueList
                     .slice(0, 20)
-                    .map(
-                      (u) => `
+                    .map((u) => {
+                      const p2Opts = getMistakeDisplayOptions(u);
+                      const dispPrompt = u.part === 'p2' && p2Opts.length ? `非同义 4 词：${p2Opts.join(' / ')}` : u.prompt;
+                      return `
                     <div class="subcard stack">
                       <div class="row-between">
                         <div class="row-gap">
@@ -3433,9 +4521,9 @@ function renderMistakes() {
                         </div>
                         <button class="btn btn-sm" data-mspeak="${esc(u.questionId)}" title="朗读英文">🔊</button>
                       </div>
-                      <div style="font-weight:600;font-size:14px;">${esc(u.prompt)}</div>
-                    </div>`
-                    )
+                      <div style="font-weight:600;font-size:14px;">${esc(dispPrompt)}</div>
+                    </div>`;
+                    })
                     .join('')}
                   ${dueList.length > 20 ? `<div class="muted" style="text-align:center;">其余 ${dueList.length - 20} 题点击「⏰ 开始到期复习」或开启「🚑 考前急救精简视图」全部查看</div>` : ''}
                 </div>`
@@ -3458,8 +4546,10 @@ function renderMistakes() {
              ? `<div class="compact-emergency-grid">${uncertainList.map((u) => renderCompactEmergencyRow(u, `🎲 ${u.part.toUpperCase()}`)).join('')}</div>`
              : `<div class="stack">
                   ${visibleUncertain
-                    .map(
-                      (u) => `
+                    .map((u) => {
+                      const p2Opts = getMistakeDisplayOptions(u);
+                      const dispPrompt = u.part === 'p2' && p2Opts.length ? `非同义 4 词：${p2Opts.join(' / ')}` : u.prompt;
+                      return `
                     <div class="subcard stack">
                       <div class="row-between">
                         <span class="badge" style="background:var(--warning-soft);color:var(--warning);">${esc(u.meta)}</span>
@@ -3469,10 +4559,10 @@ function renderMistakes() {
                           <button class="btn btn-sm" data-uncertain-pass="${esc(u.questionId)}" title="确认已经牢牢掌握">已稳会</button>
                         </div>
                       </div>
-                      <div style="font-weight:600;font-size:14.5px;">${esc(u.prompt)}</div>
+                      <div style="font-weight:600;font-size:14.5px;">${esc(dispPrompt)}</div>
                       <div class="muted"><strong>正解：${esc(u.answer)}</strong></div>
-                    </div>`
-                    )
+                    </div>`;
+                    })
                     .join('')}
                   ${
                     uncertainList.length > 30 && !state.mistakesShowAllUncertain
@@ -3491,6 +4581,24 @@ function renderMistakes() {
        </div>`
     : '';
 
+  const partFilterBarHtml = allList.length
+    ? `<div class="scroll-row">
+         ${[
+           ['all', `全部 (${allList.length})`],
+           ['p1', `P1 (${partCounts.p1})`],
+           ['p2', `P2 (${partCounts.p2})`],
+           ['p3', `P3 (${partCounts.p3})`],
+           ['p4', `P4 (${partCounts.p4})`],
+         ]
+           .map(
+             ([pk, lbl]) =>
+               `<button type="button" class="pill ${state.mistakesPartFilter === pk ? 'active' : ''}" data-mistakes-part="${pk}">${lbl}</button>`
+           )
+           .join('')}
+         <button type="button" class="btn btn-sm ${state.mistakesStubbornOnly ? 'btn-warn' : ''}" data-action="mistakes-toggle-stubborn">🔥 仅看连错(w≥2 · ${stubbornCount})</button>
+       </div>`
+    : '';
+
   return `
     ${emergencyBarHtml}
     ${duePanelHtml}
@@ -3498,32 +4606,38 @@ function renderMistakes() {
     <section class="card stack-lg">
       <div class="row-between">
         <div>
-          <h2 style="margin:0;font-size:16px;">${isCloudEnabled && state.user ? '云端' : '本地'}错题急救本（共 ${list.length} 题）</h2>
-          <div class="muted">单次错题裸考答对 1 次移出；高频错题（≥2次）需独立冷测通过 2 次防伪掌握</div>
+          <h2 style="margin:0;font-size:16px;">${isCloudEnabled && state.user ? '云端' : '本地'}错题急救本（${list.length}/${allList.length} 题）</h2>
+          <div class="muted">单次错题裸考答对 1 次移出（刷题裸过也自动清除）；高频错题（≥2次）需独立冷测 2 次 · 默认置顶连错与 P2–P4 错题</div>
         </div>
-        <button class="btn btn-primary btn-sm" data-action="md-start" ${list.length ? '' : 'disabled'}>开始错题重刷</button>
+        <button class="btn btn-primary btn-sm" data-action="md-start" ${list.length ? '' : 'disabled'}>开始错题重刷${list.length !== allList.length ? ` (${list.length})` : ''}</button>
       </div>
       ${guestSyncPrompt}
+      ${partFilterBarHtml}
       ${
         !list.length
-          ? '<div class="subcard muted" style="text-align:center;padding:24px;">目前没有未消化的错题！去刷题或做 1 套 70 分模考检验一下吧。</div>'
+          ? `<div class="subcard muted" style="text-align:center;padding:24px;">${allList.length ? '当前筛选条件下暂无错题，切换「全部」查看其余错题。' : '目前没有未消化的错题！去刷题或做 1 套 70 分模考检验一下吧。'}</div>`
           : compact
           ? `<div class="compact-emergency-grid">${list.map((m) => renderCompactEmergencyRow(m, `错${m.wrongCount || 1}次 · ${(m.part || '').toUpperCase()}`)).join('')}</div>`
           : `<div class="stack">
               ${list
                 .map((m) => {
                   const isStar = isQuestionStarred(m.questionId);
+                  const p2Opts = getMistakeDisplayOptions(m);
+                  const dispPrompt = m.part === 'p2' && p2Opts.length ? `非同义 4 词：${p2Opts.join(' / ')}` : m.prompt;
                   return `
                 <div class="subcard stack">
                   <div class="row-between">
-                    <span class="badge badge-muted">${esc(m.meta)} · 错 ${m.wrongCount || 1} 次</span>
+                    <div class="row-gap">
+                      <span class="badge badge-muted">${esc(m.meta)} · 错 ${m.wrongCount || 1} 次</span>
+                      ${m.part === 'p2' || m.part === 'p3' ? renderContagionBadge(m.questionId) : ''}
+                    </div>
                     <div class="row-gap">
                       <button class="btn btn-sm" data-mspeak="${esc(m.questionId)}" title="朗读英文">🔊</button>
                       <button class="btn btn-sm btn-star ${isStar ? 'starred' : ''}" aria-pressed="${isStar ? 'true' : 'false'}" data-toggle-qstar="${esc(m.questionId)}" title="${isStar ? '取消星标' : '星标重点'}">${isStar ? '⭐' : '☆'}</button>
                       <button class="btn btn-sm" data-del-mistake="${esc(m.questionId)}">移出</button>
                     </div>
                   </div>
-                  <div style="font-weight:600;font-size:14.5px;">${esc(m.prompt)}</div>
+                  <div style="font-weight:600;font-size:14.5px;">${esc(dispPrompt)}</div>
                   ${renderPromptZh(lookupPromptZh(m.questionId), false)}
                   <div class="muted"><strong>正解：${esc(m.answer)}</strong> · ${esc(m.explain)}</div>
                 </div>`;
@@ -3643,14 +4757,62 @@ function openSubjectiveWorkbench(tab = 'p5') {
   cancelDrillAutoNext();
   cancelMockSubmitConfirm();
   stopMemoAutoPlay();
+  stopWbP6Timer();
+  stopReadingTimer();
+  pauseMockIfLeaving('memo');
+  state.consoleOpen = false;
   state.mode = 'memo';
-  state.memo.secId = tab === 'p6' ? 'part6' : 'part5';
+  const validTab = tab === 'p6' ? 'p6' : tab === 'formula' ? 'formula' : 'p5';
+  if (validTab === 'p6') state.memo.secId = 'part6';
+  else if (validTab === 'p5') state.memo.secId = 'part5';
   state.memo.grpId = 'all';
   state.memo.query = '';
   state.memo.viewMode = 'workbench';
-  state.memo.wbTab = tab === 'p6' ? 'p6' : 'p5';
+  state.memo.wbTab = validTab;
   saveMemoPrefs();
   render();
+}
+
+function findFirstUnmasteredReadingIdx() {
+  for (let i = 0; i < BANK.part4.length; i++) {
+    const p = BANK.part4[i];
+    if (p.questions.some((q) => !state.drillMastered[q.id])) return i;
+  }
+  return 0;
+}
+
+function findBestReadingIdxForImrd(bucket) {
+  const activeMistakes = getActiveMistakesMap();
+  let bestMistakeIdx = -1;
+  let bestUnmasteredIdx = -1;
+  let anyIdx = -1;
+  for (let pi = 0; pi < BANK.part4.length; pi++) {
+    const p = BANK.part4[pi];
+    for (const q of p.questions) {
+      const b = BANK_CATALOG.p4Imrd?.[q.id] || normalizeP4ImrdBucket(q.type);
+      if (b !== bucket) continue;
+      if (anyIdx < 0) anyIdx = pi;
+      if (activeMistakes[q.id] && bestMistakeIdx < 0) bestMistakeIdx = pi;
+      if ((!state.drillMastered[q.id] || state.drillUncertain[q.id]) && bestUnmasteredIdx < 0) {
+        bestUnmasteredIdx = pi;
+      }
+    }
+  }
+  return bestMistakeIdx >= 0 ? bestMistakeIdx : bestUnmasteredIdx >= 0 ? bestUnmasteredIdx : anyIdx >= 0 ? anyIdx : 0;
+}
+
+function switchReadingPassage(nextIdx) {
+  stopReadingTimer();
+  const safeIdx = ((Number(nextIdx) || 0) % BANK.part4.length + BANK.part4.length) % BANK.part4.length;
+  state.readingIdx = safeIdx;
+  state.readingEvidencePara = -1;
+  state.readingShowZh = false;
+  state.readingRevealedZh = {};
+  state.readingFocusQi = 0;
+  state.readingLastAnsweredQid = '';
+  state.readingTimerSecs = 10 * 60;
+  state.readingPassageOpenedAt = Date.now();
+  state.readingPassageFinishedAt = 0;
 }
 
 function executeSmartAction(act) {
@@ -3659,7 +4821,10 @@ function executeSmartAction(act) {
   cancelMockSubmitConfirm();
   stopMemoAutoPlay();
   stopWbP6Timer();
+  stopReadingTimer();
+  pauseMockIfLeaving(act.type === 'mock' ? 'mock' : act.type);
   clearConfirmGuard();
+  state.consoleOpen = false;
 
   if (act.type === 'drill') {
     state.mode = 'drill';
@@ -3670,12 +4835,12 @@ function executeSmartAction(act) {
   } else if (act.type === 'reading') {
     state.mode = 'drill';
     state.drillPart = 'p4';
-    state.readingIdx = Number(act.readingIdx) || 0;
-    state.readingEvidencePara = -1;
+    switchReadingPassage(Number(act.readingIdx) || 0);
     state.readingShowPassageMobile = true;
     render();
   } else if (act.type === 'workbench') {
-    openSubjectiveWorkbench(act.tab === 'p6' || act.secId === 'part6' ? 'p6' : 'p5');
+    const tab = act.tab === 'formula' ? 'formula' : act.tab === 'p6' || act.secId === 'part6' ? 'p6' : 'p5';
+    openSubjectiveWorkbench(tab);
   } else if (act.type === 'memo') {
     if ((act.secId === 'part5' || act.secId === 'part6') && (act.workbench || String(act.label || '').includes('实战'))) {
       openSubjectiveWorkbench(act.secId === 'part6' ? 'p6' : 'p5');
@@ -3715,9 +4880,14 @@ function executeSmartAction(act) {
         queue,
         idx: 0,
         selected: null,
+        answers: {},
+        statuses: {},
+        eliminated: {},
         showZh: false,
         usedHint: false,
         showPassage: true,
+        showPassageZh: false,
+        highlightPara: -1,
         lastStatus: '',
       };
     }
@@ -3809,11 +4979,12 @@ function renderStats() {
     .join('');
 
   const imrdSkills = Array.isArray(report.imrdSkills) ? report.imrdSkills : [];
+  const firstUnmasteredP4 = findFirstUnmasteredReadingIdx();
   const imrdHtml = imrdSkills.length
     ? `<div class="stack">
          <div class="row-between">
-           <h3 style="margin:2px 0 0;font-size:15px;">🧭 Part IV 学术阅读 IMRD 题型诊断（7 维）</h3>
-           <button class="btn btn-sm" data-smart-act="${esc(JSON.stringify({ type: 'reading', readingIdx: 0 }))}">去刷 Part IV →</button>
+           <h3 style="margin:2px 0 0;font-size:15px;">🧭 Part IV 学术阅读 IMRD 题型诊断（7 维 · 点击直达薄弱篇）</h3>
+           <button class="btn btn-sm" data-smart-act="${esc(JSON.stringify({ type: 'reading', readingIdx: firstUnmasteredP4 }))}">去刷 Part IV →</button>
          </div>
          <div class="imrd-grid">
            ${imrdSkills
@@ -3835,14 +5006,15 @@ function renderStats() {
                  : sk.uncertain
                  ? `不稳 ${sk.uncertain}`
                  : `${sk.accPct}%`;
+               const targetIdx = findBestReadingIdxForImrd(sk.bucket);
                return `
-                 <div class="imrd-chip ${lvl}">
+                 <button type="button" class="imrd-chip ${lvl}" data-smart-act="${esc(JSON.stringify({ type: 'reading', readingIdx: targetIdx }))}" title="点击跳转至含未掌握「${esc(sk.label)}」题目的 Passage ${targetIdx + 1}">
                    <span class="imrd-chip-name">${esc(sk.label)}</span>
                    <span class="imrd-chip-meta">
                      <span>${sk.mastered}/${sk.total}</span>
                      <span>${esc(rightMeta)}</span>
                    </span>
-                 </div>`;
+                 </button>`;
              })
              .join('')}
          </div>
@@ -4091,7 +5263,9 @@ function updateMemoCountersInPlace() {
   const pct = MEMO_TOTAL ? Math.round((totalDone / MEMO_TOTAL) * 100) : 0;
 
   const navBtn = document.querySelector('[data-mode="memo"]');
-  if (navBtn) navBtn.textContent = `直接开背 (${totalDone}/${MEMO_TOTAL})`;
+  if (navBtn) {
+    navBtn.innerHTML = `<span class="mobile-hide">直接</span>开背<span class="mobile-hide"> (${totalDone}/${MEMO_TOTAL})</span>`;
+  }
 
   const totalBadge = document.getElementById('memo-total-badge');
   if (totalBadge) totalBadge.textContent = `${totalDone}/${MEMO_TOTAL} (${pct}%)`;
@@ -4102,7 +5276,7 @@ function updateMemoCountersInPlace() {
   const cdPill = document.querySelector('.countdown-pill');
   if (cdPill) {
     const plan = getCountdownPlan();
-    cdPill.textContent = plan.label;
+    cdPill.innerHTML = renderCountdownInnerHtml(plan);
     cdPill.classList.toggle('is-met', plan.pct >= 100 && plan.dailyTarget > 0);
     cdPill.classList.toggle('is-urgent', plan.daysLeft <= 1 && !(plan.pct >= 100 && plan.dailyTarget > 0));
   }
@@ -4212,6 +5386,27 @@ function startMemoAutoPlay() {
 }
 
 // ===================== SUBJECTIVE ACTIVE WORKBENCH (PART V & VI) =====================
+function getPart6EssayId(pair, fallbackIdx = 0) {
+  return pair?.essay?.id || `p6_passage_${pair?.passageIdx ?? fallbackIdx}`;
+}
+
+function getP5VisibleIndices() {
+  if (!state.memo.wbP5UnfinishedOnly) {
+    return PART5_SENTENCES.map((_, i) => i);
+  }
+  const unfinished = [];
+  PART5_SENTENCES.forEach((it, i) => {
+    if (!state.subjActive.p5[it.id]) unfinished.push(i);
+  });
+  return unfinished.length ? unfinished : PART5_SENTENCES.map((_, i) => i);
+}
+
+function getPart1MemoMnemonic(item) {
+  if (!item || item._secId !== 'part1') return '';
+  const word = String(item.back || '').split(/[（(]/)[0].trim();
+  return word ? getMnemonicHook(word) : '';
+}
+
 function markSubjActive(partKey, itemId) {
   if (!itemId || !['p5', 'p6'].includes(partKey)) return;
   const already = !!state.subjActive[partKey][itemId];
@@ -4222,6 +5417,50 @@ function markSubjActive(partKey, itemId) {
   }
   saveSubjActive(state.subjActive, false);
   saveMemoMastered(state.memo.mastered, true);
+}
+
+function renderP5SwapsBoxHtml(cloze) {
+  if (!state.memo.wbP5ShowSwapHints || !cloze?.swaps?.length) return '';
+  return `<div class="muted" style="font-size:12px;">💡 建议替换词靶：${cloze.swaps.map((s) => `<strong>${esc(s.from)}</strong> → ?`).join(' · ')}</div>`;
+}
+
+function renderP5ModelBoxHtml(item) {
+  if (!item || !state.memo.wbP5ShowModel[item.id]) return '';
+  return `<div class="subcard stack">
+    <strong style="font-size:12.5px;color:var(--success);">✓ 参考改写范句</strong>
+    <div style="font-size:14px;line-height:1.55;">${esc(item.back)}</div>
+    ${item.note ? `<div class="memo-note">${formatMemoRichText(item.note)}</div>` : ''}
+  </div>`;
+}
+
+function renderP6VerbsBoxHtml() {
+  if (!state.memo.wbP6ShowVerbs || !PART6_PAIRED.verbsItem) return '';
+  return `<div class="subcard muted" style="font-size:12px;"><strong>常用引述动词：</strong>${esc(PART6_PAIRED.verbsItem.back)}</div>`;
+}
+
+function renderP6SourceBoxHtml(passage) {
+  if (!passage) {
+    return '<span class="muted">本篇暂未关联原文，可直接按题干练习 100–150 词单段摘要。</span>';
+  }
+  return passage.paragraphs
+    .map(
+      (p, pi) =>
+        `<p style="margin:0 0 8px;">${esc(p)}</p>${
+          state.memo.wbP6ShowPassageZh && passage.paragraphsZh?.[pi]
+            ? `<p class="para-zh" style="margin:0 0 8px;">${esc(passage.paragraphsZh[pi])}</p>`
+            : ''
+        }`
+    )
+    .join('');
+}
+
+function renderP6ModelBoxHtml(essay, essayId) {
+  if (!essay || !state.memo.wbP6ShowModel[essayId]) return '';
+  return `<div class="subcard stack">
+    <strong style="font-size:12.5px;color:var(--success);">✓ ${esc(essay.tag)}</strong>
+    <div style="font-size:13.5px;line-height:1.6;">${esc(essay.back)}</div>
+    ${essay.note ? `<div class="memo-note">${formatMemoRichText(essay.note)}</div>` : ''}
+  </div>`;
 }
 
 function renderP5LintHtml(item, draft) {
@@ -4252,7 +5491,7 @@ function renderP5LintHtml(item, draft) {
   `;
 }
 
-function renderP6LintHtml(pair, draft) {
+function renderP6LintHtml(pair, draft, eIdx = 0, showPassBtn = true) {
   const sourceText = pair.passage ? pair.passage.paragraphs : '';
   const res = lintSummary(sourceText, draft);
   const wcCls =
@@ -4274,7 +5513,7 @@ function renderP6LintHtml(pair, draft) {
   const paraCls = res.wordCount === 0 ? '' : !res.hasMultiParagraph ? 'is-ok' : 'is-bad';
   const subjCls = res.wordCount === 0 ? '' : res.subjectiveHits.length === 0 ? 'is-ok' : 'is-bad';
   const copyCls = res.wordCount === 0 ? '' : res.verbatimRuns.length === 0 ? 'is-ok' : 'is-bad';
-  const essayId = pair.essay?.id || `p6_passage_${pair.passageIdx}`;
+  const essayId = getPart6EssayId(pair, eIdx);
   const alreadyDone = !!state.subjActive.p6[essayId];
 
   return `
@@ -4289,13 +5528,128 @@ function renderP6LintHtml(pair, draft) {
     </div>
     ${res.wordCount > 0 ? `<div class="lint-preview">${res.highlightedHtml}</div>` : ''}
     ${
-      res.pass
+      showPassBtn && res.pass
         ? `<div class="row-between" style="gap:8px;">
              <span style="font-size:12.5px;color:var(--success);font-weight:700;">${alreadyDone ? '✓ 本篇已计入 Part VI 主动实战！' : '🏆 四条考场红线全部通过！'}</span>
              <button class="btn btn-sm btn-success" data-action="wb-p6-essay-pass">${alreadyDone ? '✓ 已通关' : '✓ 登记本篇实战通关'}</button>
            </div>`
         : ''
     }
+  `;
+}
+
+function renderFormulaCardHtml(topTabs) {
+  const masked = !!state.memo.wbFormulaMasked;
+  const fc = PART5_6_FORMULA_CARD;
+  const maskCls = masked ? 'is-masked' : '';
+
+  const formatFormulaTpl = (raw) =>
+    esc(raw)
+      .replace(/\[([^\]]+)\]/g, '<mark class="memo-hl">[$1]</mark>')
+      .replace(
+        /\b(primarily examines|aiming to explore|To address this issue|The findings reveal that|Furthermore, the study highlights that|indicating that|However, the authors also note that|In conclusion, the text emphasizes that|provides a concise overview of|evaluating its potential impact|First, it defines|noting that|Next, the author outlines|Nevertheless, the passage cautions that|Overall, the author concludes that)\b/gi,
+        '<span class="formula-blur" data-formula-unmask title="点此翻开">$1</span>'
+      );
+
+  return `
+    ${topTabs}
+    <div class="wb-card">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14.5px;">🎯 ${esc(fc.title)}</strong>
+          <div class="muted" style="font-size:12px;">考前 5 分钟一屏速览：点击遮挡条可逐个翻开自测，点击引述动词可直接听发音</div>
+        </div>
+        <button type="button" class="btn btn-sm ${masked ? 'btn-primary' : 'btn-soft'}" data-action="wb-formula-toggle-mask">👁 ${masked ? '取消遮挡' : '一键遮挡默背'}</button>
+      </div>
+
+      <div class="formula-grid">
+        <div class="formula-card ${maskCls}">
+          <div class="row-between">
+            <strong>✍️ Part V 句式改写速览</strong>
+            <span class="badge">${esc(fc.part5.badge)}</span>
+          </div>
+          <div class="stack" style="gap:5px;">
+            <div class="muted" style="font-size:12px;font-weight:700;">三条铁律</div>
+            ${fc.part5.ironRules
+              .map(
+                (r) =>
+                  `<div style="font-size:12.5px;"><strong>${esc(r.num)} ${esc(r.title)}</strong>：<span class="formula-blur" data-formula-unmask>${esc(r.desc)}</span></div>`
+              )
+              .join('')}
+          </div>
+          <div class="stack" style="gap:4px;">
+            <div class="muted" style="font-size:12px;font-weight:700;">四类可保留词（不强换）</div>
+            <div class="row-gap">${fc.part5.keepAsIs.map((k) => `<span class="badge badge-muted">${esc(k)}</span>`).join('')}</div>
+          </div>
+          <div class="stack" style="gap:6px;">
+            <div class="muted" style="font-size:12px;font-weight:700;">6 大核心学术改写招式</div>
+            ${fc.part5.moves
+              .map(
+                (mv) => `
+              <div class="subcard" style="padding:7px 9px;font-size:12.5px;">
+                <div class="row-between"><strong>${esc(mv.name)}</strong><span class="muted" style="font-size:11.5px;">${esc(mv.tip)}</span></div>
+                <div class="muted" style="margin-top:3px;">${esc(mv.before)} → <strong class="formula-blur" data-formula-unmask style="color:var(--primary);">${esc(mv.after)}</strong></div>
+              </div>`
+              )
+              .join('')}
+          </div>
+          <div class="row-gap">
+            <button type="button" class="btn btn-sm btn-soft" data-wb-tab="p5">去练 Part V 24句 →</button>
+          </div>
+        </div>
+
+        <div class="formula-card ${maskCls}">
+          <div class="row-between">
+            <strong>📝 Part VI 摘要红线与双模板</strong>
+            <span class="badge">${esc(fc.part6.badge)}</span>
+          </div>
+          <div class="stack" style="gap:5px;">
+            <div class="muted" style="font-size:12px;font-weight:700;">四条死红线</div>
+            ${fc.part6.redlines
+              .map(
+                (r) =>
+                  `<div style="font-size:12.5px;"><strong>${esc(r.num)} ${esc(r.title)}</strong>：<span class="formula-blur" data-formula-unmask>${esc(r.desc)}</span></div>`
+              )
+              .join('')}
+          </div>
+          <div class="stack" style="gap:6px;">
+            <div class="muted" style="font-size:12px;font-weight:700;">12 个高频学术引述动词（点击发音）</div>
+            ${fc.part6.reportingVerbs
+              .map(
+                (grp) => `
+              <div class="row-gap" style="align-items:center;">
+                <span class="muted" style="font-size:11.5px;min-width:86px;">${esc(grp.stage)}</span>
+                ${grp.verbs
+                  .map(
+                    (v) =>
+                      `<button type="button" class="wb-chip-btn" data-speak-word="${esc(v)}" title="点击朗读 ${esc(v)}">🔊 <span class="formula-blur" data-formula-unmask>${esc(v)}</span></button>`
+                  )
+                  .join('')}
+              </div>`
+              )
+              .join('')}
+          </div>
+          <div class="stack" style="gap:6px;">
+            <div class="muted" style="font-size:12px;font-weight:700;">两大万能单段骨架（45w / 52w）</div>
+            ${fc.part6.templates
+              .map(
+                (tpl) => `
+              <div class="subcard stack" style="padding:8px 10px;gap:5px;">
+                <div class="row-between">
+                  <strong style="font-size:12.5px;">${esc(tpl.name)}</strong>
+                  <span class="badge badge-muted mono">骨架 ${tpl.scaffoldWords}w · 填 ${esc(tpl.targetFillWords)}</span>
+                </div>
+                <div style="font-size:12.5px;line-height:1.6;">${formatFormulaTpl(tpl.text)}</div>
+              </div>`
+              )
+              .join('')}
+          </div>
+          <div class="row-gap">
+            <button type="button" class="btn btn-sm btn-soft" data-wb-tab="p6">去练 Part VI 4步组装 →</button>
+          </div>
+        </div>
+      </div>
+    </div>
   `;
 }
 
@@ -4307,28 +5661,43 @@ function renderMemoWorkbenchHtml() {
 
   const topTabs = `
     <div class="wb-tabs">
-      <button class="pill ${m.wbTab === 'p5' ? 'active' : ''}" data-wb-tab="p5">✍️ Part V 改写实战 (${p5DoneCnt}/${PART5_SENTENCES.length})</button>
-      <button class="pill ${m.wbTab === 'p6' ? 'active' : ''}" data-wb-tab="p6">📝 Part VI 摘要实战 (${p6DoneCnt}/${p6Targets.length})</button>
+      <button class="pill ${m.wbTab === 'p5' ? 'active' : ''}" data-wb-tab="p5">✍️ Part V 改写 (${p5DoneCnt}/${PART5_SENTENCES.length})</button>
+      <button class="pill ${m.wbTab === 'p6' ? 'active' : ''}" data-wb-tab="p6">📝 Part VI 摘要 (${p6DoneCnt}/${p6Targets.length})</button>
+      <button class="pill ${m.wbTab === 'formula' ? 'active' : ''}" data-wb-tab="formula">🎯 5分速览卡</button>
     </div>
   `;
+
+  if (m.wbTab === 'formula') {
+    return renderFormulaCardHtml(topTabs);
+  }
 
   if (m.wbTab === 'p5') {
     if (!PART5_SENTENCES.length) {
       return `${topTabs}<div class="wb-card muted">暂无 Part V 改写句子数据。</div>`;
     }
-    const idx = ((m.wbP5Idx % PART5_SENTENCES.length) + PART5_SENTENCES.length) % PART5_SENTENCES.length;
+    const visibleIndices = getP5VisibleIndices();
+    let idx = ((m.wbP5Idx % PART5_SENTENCES.length) + PART5_SENTENCES.length) % PART5_SENTENCES.length;
+    if (m.wbP5UnfinishedOnly && !visibleIndices.includes(idx)) {
+      idx = visibleIndices[0];
+      m.wbP5Idx = idx;
+    }
     const item = PART5_SENTENCES[idx];
     const cloze = buildPart5PivotCloze(item, PART5_SENTENCES);
     const isActiveDone = !!state.subjActive.p5[item.id];
-    const selOpts = PART5_SENTENCES.map(
-      (it, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${state.subjActive.p5[it.id] ? '✓ ' : ''}${i + 1}. ${esc(it.tag)}</option>`
-    ).join('');
+    const unfinishedCnt = PART5_SENTENCES.filter((it) => !state.subjActive.p5[it.id]).length;
+    const selOpts = visibleIndices
+      .map((i) => {
+        const it = PART5_SENTENCES[i];
+        return `<option value="${i}" ${i === idx ? 'selected' : ''}>${state.subjActive.p5[it.id] ? '✓ ' : ''}${i + 1}. ${esc(it.tag)}</option>`;
+      })
+      .join('');
 
     const navBar = `
       <div class="row-between">
         <div class="wb-tabs">
           <button class="pill ${m.wbP5Mode === 'cloze' ? 'active' : ''}" data-p5-mode="cloze">⚡ 手机核心词填空</button>
           <button class="pill ${m.wbP5Mode === 'rewrite' ? 'active' : ''}" data-p5-mode="rewrite">✍️ 整句改写自测</button>
+          <button class="btn btn-sm ${m.wbP5UnfinishedOnly ? 'btn-soft' : ''}" data-action="wb-p5-toggle-unfinished" title="只看尚未实战通关的句子">只刷未通关(${unfinishedCnt})</button>
         </div>
         <div class="row-gap">
           <button class="btn btn-sm" data-action="wb-p5-prev">←</button>
@@ -4348,6 +5717,8 @@ function renderMemoWorkbenchHtml() {
         activeIdx = firstOpen ? firstOpen.idx : 0;
       }
       const activeBlank = blanks[activeIdx] || null;
+      const moveQuiz = cloze.structureMove || extractPart5StructureMove(item);
+      const moveAns = m.wbP5MoveAnswered?.[item.id] || null;
 
       // Replace maskedTargetHtml slots cleanly with interactive buttons reflecting current state
       const enhancedClozeHtml = cloze.maskedTargetHtml.replace(
@@ -4364,6 +5735,41 @@ function renderMemoWorkbenchHtml() {
           return `<button type="button" class="cloze-slot ${bi === activeIdx && !allFilled ? 'active' : ''}" data-p5-slot="${bi}">(${bi + 1}) 替「${fromAttr}」</button>`;
         }
       );
+
+      // Highlight active `from` phrase in original sentence using CSS class `.wb-source-hl`
+      const highlightedSourceHtml =
+        !allFilled && activeBlank?.from
+          ? highlightPart5SourceHtml(item.front, activeBlank.from).replace(/class="src-hl"/g, 'class="wb-source-hl"')
+          : esc(item.front);
+
+      const moveQuizHtml =
+        moveQuiz && Array.isArray(moveQuiz.choices) && moveQuiz.choices.length
+          ? `<div class="subcard stack" style="margin-top:8px;">
+               <div class="row-between">
+                 <strong style="font-size:12.5px;">📐 句式改造判别：${esc(moveQuiz.label || '本句还用了哪种核心句式技巧？')}</strong>
+                 ${moveAns?.ok ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">✓ 判别准确</span>' : ''}
+               </div>
+               <div class="row-gap">
+                 ${moveQuiz.choices
+                   .map((ch) => {
+                     let cls = 'btn btn-sm';
+                     if (moveAns) {
+                       if (ch === moveQuiz.answer && moveAns.ok) cls += ' btn-success';
+                       else if (ch === moveAns.chosen && !moveAns.ok) cls += ' btn-danger';
+                     }
+                     return `<button type="button" class="${cls}" data-p5-move="${esc(ch)}">${esc(ch)}</button>`;
+                   })
+                   .join('')}
+               </div>
+               ${
+                 moveAns
+                   ? `<div class="muted" style="font-size:12px;color:${moveAns.ok ? 'var(--success)' : 'var(--error)'};">
+                        ${moveAns.ok ? `✓ ${esc(moveQuiz.answer)}：${esc(moveQuiz.hint || '')}` : `✗ 不是「${esc(moveAns.chosen)}」，再观察一下主语/语态/连词变化！`}
+                      </div>`
+                   : ''
+               }
+             </div>`
+          : '';
 
       return `
         ${topTabs}
@@ -4382,8 +5788,8 @@ function renderMemoWorkbenchHtml() {
           </div>
 
           <div>
-            <div class="muted" style="font-size:12px;margin-bottom:4px;">原句（注意被替换的核心词）：</div>
-            <div class="wb-source-box">${esc(item.front)}</div>
+            <div class="muted" style="font-size:12px;margin-bottom:4px;">原句（高亮处为当前空位待替换原词）：</div>
+            <div class="wb-source-box">${highlightedSourceHtml}</div>
           </div>
 
           <div>
@@ -4394,7 +5800,8 @@ function renderMemoWorkbenchHtml() {
           ${
             blanks.length === 0
               ? `<div class="subcard stack">
-                   <div class="muted">本句暂无预设单点词靶，可直接切换到「整句改写自测」练习并通过查重红线。</div>
+                   <div class="muted">本句暂无预设单点词靶，可先做下方句式判别，或切换到「整句改写自测」练习并通过查重红线。</div>
+                   ${moveQuizHtml}
                    <div><button class="btn btn-primary btn-sm" data-p5-mode="rewrite">前往整句改写自测 →</button></div>
                  </div>`
               : !allFilled && activeBlank
@@ -4417,6 +5824,7 @@ function renderMemoWorkbenchHtml() {
                        ? '已计入 Part V 主动实战进度。'
                        : '点「重练本句」不看答案独立填对，即可计入 Part V 主动实战进度。'
                    }
+                   ${moveQuizHtml}
                    ${item.note ? `<div class="memo-note" style="margin-top:6px;">${formatMemoRichText(item.note)}</div>` : ''}
                    <div class="row-gap" style="margin-top:8px;">
                      <button class="btn btn-primary btn-sm" data-action="wb-p5-next">下一句 →</button>
@@ -4428,12 +5836,9 @@ function renderMemoWorkbenchHtml() {
       `;
     }
 
-    // Part V Full Rewrite Mode
+    // Part V Full Rewrite Mode (with caret-inserting chip bar & targeted DOM toggle containers preserving iOS keyboard focus)
     const draft = m.wbP5Drafts[item.id] || '';
     const showModel = !!m.wbP5ShowModel[item.id];
-    const swapHintHtml = m.wbP5ShowSwapHints && cloze.swaps.length
-      ? `<div class="muted" style="font-size:12px;">💡 建议替换词靶：${cloze.swaps.map((s) => `<strong>${esc(s.from)}</strong> → ?`).join(' · ')}</div>`
-      : '';
 
     return `
       ${topTabs}
@@ -4446,8 +5851,8 @@ function renderMemoWorkbenchHtml() {
           </div>
           <div class="row-gap">
             <button class="btn btn-sm" data-action="wb-p5-speak" title="朗读范句">🔊</button>
-            <button class="btn btn-sm ${m.wbP5ShowSwapHints ? 'btn-soft' : ''}" data-action="wb-p5-toggle-swaps">💡 替换词靶</button>
-            <button class="btn btn-sm ${showModel ? 'btn-soft' : ''}" data-action="wb-p5-toggle-model">${showModel ? '隐藏范句' : '对照官方范句'}</button>
+            <button class="btn btn-sm ${m.wbP5ShowSwapHints ? 'btn-soft' : ''}" id="wb-p5-swaps-btn" data-action="wb-p5-toggle-swaps">💡 替换词靶</button>
+            <button class="btn btn-sm ${showModel ? 'btn-soft' : ''}" id="wb-p5-model-btn" data-action="wb-p5-toggle-model">${showModel ? '隐藏范句' : '对照官方范句'}</button>
           </div>
         </div>
 
@@ -4455,20 +5860,19 @@ function renderMemoWorkbenchHtml() {
           <div class="stack">
             <div class="muted" style="font-size:12px;">原句（严禁连续 ≥3 词照抄）：</div>
             <div class="wb-source-box">${esc(item.front)}</div>
-            ${swapHintHtml}
-            ${
-              showModel
-                ? `<div class="subcard stack">
-                     <strong style="font-size:12.5px;color:var(--success);">✓ 参考改写范句</strong>
-                     <div style="font-size:14px;line-height:1.55;">${esc(item.back)}</div>
-                     ${item.note ? `<div class="memo-note">${formatMemoRichText(item.note)}</div>` : ''}
-                   </div>`
-                : ''
-            }
+            <div id="wb-p5-swaps-box">${renderP5SwapsBoxHtml(cloze)}</div>
+            <div id="wb-p5-model-box">${renderP5ModelBoxHtml(item)}</div>
           </div>
 
           <div class="stack">
-            <div class="muted" style="font-size:12px;">你的英文改写（实时检测 ≥3 词连抄与实词替换率）：</div>
+            <div class="muted" style="font-size:12px;">你的英文改写（实时检测 ≥3 词连抄与实词替换率 · 草稿自动保存）：</div>
+            <div class="wb-chip-bar" role="toolbar" aria-label="Part V 快捷插入">
+              <button type="button" class="wb-chip-btn is-primary" data-action="wb-p5-load-source" title="把原句载入文本框，直接就地替换改写">📋 载入原句改写</button>
+              ${P5_INSERT_CHIPS.map(
+                (chip) =>
+                  `<button type="button" class="wb-chip-btn" data-p5-insert="${esc(chip.insert)}" title="${esc(chip.move)}">+ ${esc(chip.label)}</button>`
+              ).join('')}
+            </div>
             <textarea id="wb-p5-textarea" class="wb-textarea" placeholder="在此输入你的英文改写句（同义替换 + 词性转换 + 主被动转换）…">${esc(draft)}</textarea>
             <div id="wb-p5-lint" class="stack">${renderP5LintHtml(item, draft)}</div>
           </div>
@@ -4477,11 +5881,12 @@ function renderMemoWorkbenchHtml() {
     `;
   }
 
-  // Part VI Workbench
+  // Part VI Workbench (3 sub-modes: tpl | asm | essay)
   const subTabs = `
     <div class="wb-tabs">
-      <button class="pill ${m.wbP6SubMode === 'tpl' ? 'active' : ''}" data-p6-sub="tpl">🧩 模板渐进挖空 (A/B)</button>
-      <button class="pill ${m.wbP6SubMode === 'essay' ? 'active' : ''}" data-p6-sub="essay">⏱ ${PART6_PAIRED.essays.length} 篇原文限时摘要工作台</button>
+      <button class="pill ${m.wbP6SubMode === 'tpl' ? 'active' : ''}" data-p6-sub="tpl">🧩 模板挖空 (A/B)</button>
+      <button class="pill ${m.wbP6SubMode === 'asm' ? 'active' : ''}" data-p6-sub="asm">🧱 4步组装</button>
+      <button class="pill ${m.wbP6SubMode === 'essay' ? 'active' : ''}" data-p6-sub="essay">⏱ 限时摘要工作台</button>
     </div>
   `;
 
@@ -4511,7 +5916,7 @@ function renderMemoWorkbenchHtml() {
             ${tpls
               .map(
                 (t, i) =>
-                  `<button class="pill ${i === tIdx ? 'active' : ''}" data-p6-tpl="${i}">${state.subjActive.p6[t.id] ? '✓ ' : ''}${i === 0 ? '模板 A · 实证研究型' : '模板 B · 科技原理型'}</button>`
+                  `<button class="pill ${i === tIdx ? 'active' : ''}" data-p6-tpl="${i}">${state.subjActive.p6[t.id] ? '✓ ' : ''}${i === 0 ? '模板 A · 实证研究型 (45w)' : '模板 B · 科技原理型 (52w)'}</button>`
               )
               .join('')}
           </div>
@@ -4548,33 +5953,119 @@ function renderMemoWorkbenchHtml() {
     `;
   }
 
-  // Part VI 3-Passage Timed Summary Workbench
   const essays = PART6_PAIRED.essays || [];
   if (!essays.length) return `${topTabs}${subTabs}<div class="wb-card muted">暂无可配对的 Part VI 摘要篇目。</div>`;
   const eIdx = m.wbP6EssayIdx % essays.length;
   const pair = essays[eIdx];
   const essay = pair.essay;
   const passage = pair.passage;
-  const essayId = essay?.id || `p6_passage_${eIdx}`;
+  const essayId = getPart6EssayId(pair, eIdx);
+  const isEssayDone = !!state.subjActive.p6[essayId];
+
+  const essayTabsHtml = essays
+    .map((ep, i) => {
+      const eid = getPart6EssayId(ep, i);
+      const unitMatch = String(ep.essay?.tag || ep.passage?.title || '').match(/Unit\s*\d+/i);
+      const lbl = unitMatch ? `篇 ${i + 1} (${unitMatch[0]})` : `篇 ${i + 1}`;
+      return `<button class="pill ${i === eIdx ? 'active' : ''}" data-p6-essay="${i}">${state.subjActive.p6[eid] ? '✓ ' : ''}${esc(lbl)}</button>`;
+    })
+    .join('');
+
+  // Part VI 3rd Sub-Mode: Guided 4-Slot Summary Assembler (`asm`)
+  if (m.wbP6SubMode === 'asm') {
+    const asmData = getPart6AssemblerData(pair);
+    const curSel = m.wbP6AsmSelections[essayId] || {};
+    const assembledText = assemblePart6Draft(asmData, curSel);
+    const selectedCount = asmData.slots.filter((s) => Boolean(curSel[s.key])).length;
+    const allOk = asmData.slots.every((s) => {
+      const cid = curSel[s.key];
+      return cid && s.choices.some((c) => c.id === cid && c.ok);
+    });
+    const asmLint = lintSummary(passage ? passage.paragraphs : '', assembledText);
+
+    return `
+      ${topTabs}
+      ${subTabs}
+      <div class="wb-card">
+        <div class="row-between">
+          <div class="wb-tabs">${essayTabsHtml}</div>
+          <div class="row-gap">
+            ${isEssayDone ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">✓ 已通关</span>' : ''}
+            ${passage ? `<button class="btn btn-sm ${m.wbP6AsmShowSource ? 'btn-soft' : ''}" data-action="wb-p6-asm-toggle-source">${m.wbP6AsmShowSource ? '收起原文' : '📖 查看原文'}</button>` : ''}
+            <button class="btn btn-sm" data-action="wb-p6-asm-reset">清空选择</button>
+          </div>
+        </div>
+
+        <div class="muted" style="font-size:12.5px;">
+          <strong>🧱 手机零打字 4 步组装摘要</strong>（${esc(asmData.title)}）：依次为 4 个 IMRD 槽位避开「照抄原文 / 主观评价 / 细节过窄」陷阱，拼出 115–135 词单段满分摘要。
+        </div>
+
+        ${
+          m.wbP6AsmShowSource && passage
+            ? `<div class="wb-source-box">${passage.paragraphs.map((p) => `<p style="margin:0 0 8px;">${esc(p)}</p>`).join('')}</div>`
+            : ''
+        }
+
+        <div class="stack">
+          ${asmData.slots
+            .map((slot) => {
+              const pickedId = curSel[slot.key] || '';
+              return `
+                <div class="assembler-slot">
+                  <div class="assembler-slot-head">
+                    <span>${esc(slot.label)}</span>
+                    <span class="badge badge-muted mono">建议 ${esc(slot.targetWords)}</span>
+                  </div>
+                  ${slot.choices
+                    .map((ch) => {
+                      const isPicked = pickedId === ch.id;
+                      const stateCls = isPicked ? (ch.ok ? 'is-selected is-ok' : 'is-selected is-trap') : '';
+                      return `
+                        <button type="button" class="assembler-opt ${stateCls}" data-p6-asm-slot="${esc(slot.key)}" data-p6-asm-choice="${esc(ch.id)}">
+                          <span>${esc(ch.text)}</span>
+                          ${
+                            isPicked && !ch.ok
+                              ? `<span class="assembler-trap-tag">✗ 陷阱：${esc(ch.trapReason || '不符合摘要规范')} · ${esc(ch.hint)}</span>`
+                              : isPicked && ch.ok
+                              ? `<span style="font-size:11.5px;font-weight:700;color:var(--success);">✓ 选得漂亮 · ${esc(ch.hint)}</span>`
+                              : ''
+                          }
+                        </button>`;
+                    })
+                    .join('')}
+                </div>`;
+            })
+            .join('')}
+        </div>
+
+        <div class="subcard stack">
+          <div class="row-between">
+            <strong style="font-size:13px;">📄 实时拼装结果（已选 ${selectedCount}/${asmData.slots.length} 段）</strong>
+            <div class="row-gap">
+              <button type="button" class="btn btn-primary btn-sm" data-action="wb-p6-asm-import" ${assembledText ? '' : 'disabled'}>导入限时框精修 →</button>
+              ${
+                allOk && asmLint.pass
+                  ? `<button type="button" class="btn btn-success btn-sm" data-action="wb-p6-asm-pass">${isEssayDone ? '✓ 已登记实战' : '✓ 直接登记本篇通关'}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+          ${renderP6LintHtml(pair, assembledText, eIdx, false)}
+        </div>
+      </div>
+    `;
+  }
+
+  // Part VI 3-Passage Timed Summary Workbench (`essay`)
   const draft = m.wbP6Drafts[essayId] || '';
   const showModel = !!m.wbP6ShowModel[essayId];
-  const isEssayDone = !!state.subjActive.p6[essayId];
 
   return `
     ${topTabs}
     ${subTabs}
     <div class="wb-card">
       <div class="row-between">
-        <div class="wb-tabs">
-          ${essays
-            .map((ep, i) => {
-              const eid = ep.essay?.id || `p6_passage_${i}`;
-              const unitMatch = String(ep.essay?.tag || ep.passage?.title || '').match(/Unit\s*\d+/i);
-              const lbl = unitMatch ? `篇 ${i + 1} (${unitMatch[0]})` : `篇 ${i + 1}`;
-              return `<button class="pill ${i === eIdx ? 'active' : ''}" data-p6-essay="${i}">${state.subjActive.p6[eid] ? '✓ ' : ''}${esc(lbl)}</button>`;
-            })
-            .join('')}
-        </div>
+        <div class="wb-tabs">${essayTabsHtml}</div>
         <div class="row-gap">
           <span class="timer-pill" id="wb-p6-timer-val">⏱ ${fmtClock(m.wbP6TimerSecs)}</span>
           <button class="btn btn-sm ${m.wbP6TimerRunning ? 'btn-soft' : ''}" data-action="wb-p6-timer-toggle">${m.wbP6TimerRunning ? '暂停' : '15分计时'}</button>
@@ -4587,57 +6078,39 @@ function renderMemoWorkbenchHtml() {
           <div class="row-between">
             <strong style="font-size:13.5px;">📖 ${esc(passage?.title || essay?.front || 'Source Passage')}</strong>
             <div class="row-gap">
-              ${passage?.paragraphsZh ? `<button class="btn btn-sm ${m.wbP6ShowPassageZh ? 'btn-soft' : ''}" data-action="wb-p6-toggle-zh">${m.wbP6ShowPassageZh ? '藏译文' : '译文'}</button>` : ''}
-              ${PART6_PAIRED.verbsItem ? `<button class="btn btn-sm ${m.wbP6ShowVerbs ? 'btn-soft' : ''}" data-action="wb-p6-toggle-verbs">引述动词</button>` : ''}
+              ${passage?.paragraphsZh ? `<button class="btn btn-sm ${m.wbP6ShowPassageZh ? 'btn-soft' : ''}" id="wb-p6-zh-btn" data-action="wb-p6-toggle-zh">${m.wbP6ShowPassageZh ? '藏译文' : '译文'}</button>` : ''}
+              ${PART6_PAIRED.verbsItem ? `<button class="btn btn-sm ${m.wbP6ShowVerbs ? 'btn-soft' : ''}" id="wb-p6-verbs-btn" data-action="wb-p6-toggle-verbs">引述动词</button>` : ''}
             </div>
           </div>
-          ${
-            m.wbP6ShowVerbs && PART6_PAIRED.verbsItem
-              ? `<div class="subcard muted" style="font-size:12px;"><strong>常用引述动词：</strong>${esc(PART6_PAIRED.verbsItem.back)}</div>`
-              : ''
-          }
-          <div class="wb-source-box">
-            ${
-              passage
-                ? passage.paragraphs
-                    .map(
-                      (p, pi) =>
-                        `<p style="margin:0 0 8px;">${esc(p)}</p>${
-                          m.wbP6ShowPassageZh && passage.paragraphsZh?.[pi]
-                            ? `<p class="para-zh" style="margin:0 0 8px;">${esc(passage.paragraphsZh[pi])}</p>`
-                            : ''
-                        }`
-                    )
-                    .join('')
-                : '<span class="muted">本篇暂未关联原文，可直接按题干练习 100–150 词单段摘要。</span>'
-            }
-          </div>
+          <div id="wb-p6-verbs-box">${renderP6VerbsBoxHtml()}</div>
+          <div class="wb-source-box" id="wb-p6-source-box">${renderP6SourceBoxHtml(passage)}</div>
         </div>
 
         <div class="stack">
           <div class="row-between">
-            <span class="muted" style="font-size:12px;">4 条红线实时质检仪（写 1 段 · 100–150 词 · 禁主观 · 禁连抄≥4词）</span>
+            <span class="muted" style="font-size:12px;">4 条红线实时质检仪（写 1 段 · 100–150 词 · 禁主观 · 禁连抄≥4词 · 草稿自动保存）</span>
             ${isEssayDone ? '<span class="badge" style="background:var(--success-soft);color:var(--success);">✓ 已通关</span>' : ''}
           </div>
+          <div class="wb-chip-bar" role="toolbar" aria-label="Part VI 模板与引述动词快捷插入">
+            <button type="button" class="wb-chip-btn is-primary" data-p6-fill-tpl="0" title="将 45 词实证研究型骨架填入文本框">📄 填入模板A(45w)</button>
+            <button type="button" class="wb-chip-btn is-primary" data-p6-fill-tpl="1" title="将 52 词科技原理型骨架填入文本框">📄 填入模板B(52w)</button>
+            ${P6_INSERT_CHIPS.map(
+              (chip) =>
+                `<button type="button" class="wb-chip-btn" data-p6-insert="${esc(chip.insert)}" title="${esc(chip.group)}">+ ${esc(chip.label)}</button>`
+            ).join('')}
+            <button type="button" class="wb-chip-btn is-warn" data-action="wb-p6-merge-para" title="把换行符全部合并为空格，满足单自然段红线">🔗 一键合并单段</button>
+          </div>
           <textarea id="wb-p6-textarea" class="wb-textarea" rows="7" placeholder="Write a single-paragraph academic summary in 100–150 words (target 115–135 words)…">${esc(draft)}</textarea>
-          <div id="wb-p6-lint" class="stack">${renderP6LintHtml(pair, draft)}</div>
+          <div id="wb-p6-lint" class="stack">${renderP6LintHtml(pair, draft, eIdx)}</div>
           ${
             essay
               ? `<div class="row-between">
-                   <button class="btn btn-sm ${showModel ? 'btn-soft' : ''}" data-action="wb-p6-toggle-model">${showModel ? '隐藏满分范文' : '👀 对照满分范文'}</button>
+                   <button class="btn btn-sm ${showModel ? 'btn-soft' : ''}" id="wb-p6-model-btn" data-action="wb-p6-toggle-model">${showModel ? '隐藏满分范文' : '👀 对照满分范文'}</button>
                    <button class="btn btn-sm" data-action="wb-p6-speak-model">🔊 听满分范文</button>
                  </div>`
               : ''
           }
-          ${
-            essay && showModel
-              ? `<div class="subcard stack">
-                   <strong style="font-size:12.5px;color:var(--success);">✓ ${esc(essay.tag)}</strong>
-                   <div style="font-size:13.5px;line-height:1.6;">${esc(essay.back)}</div>
-                   ${essay.note ? `<div class="memo-note">${formatMemoRichText(essay.note)}</div>` : ''}
-                 </div>`
-              : ''
-          }
+          <div id="wb-p6-model-box">${renderP6ModelBoxHtml(essay, essayId)}</div>
         </div>
       </div>
     </div>
@@ -4661,7 +6134,14 @@ function renderMemoCardHtml(item, showSectionTag = false) {
   const badgeText = showSectionTag && item._secLabel ? `${item._secLabel} · ${item.tag}` : item.tag;
   const hasSpeech = !!extractEnglishForSpeech(item);
   const showCopy = !!item.mono || (item._secId === 'part5' && item.id.startsWith('m_p5_q')) || (item._secId === 'part6' && item.id.includes('essay'));
+  const p1Hook = getPart1MemoMnemonic(item);
 
+  const wbDirectBtn =
+    item.id === 'm_order_1'
+      ? `<button class="btn btn-sm btn-primary" data-open-wb="p6">进入实战 →</button>`
+      : item.id === 'm_order_5'
+      ? `<button class="btn btn-sm btn-primary" data-open-wb="p5">进入实战 →</button>`
+      : '';
   const jumpBtn = item.jumpTo
     ? `<button class="btn btn-sm btn-soft" data-memo-jump="${esc(item.jumpTo)}">前往本节 →</button>`
     : '';
@@ -4677,6 +6157,7 @@ function renderMemoCardHtml(item, showSectionTag = false) {
     ? `<div class="memo-back occluded" role="button" tabindex="0" data-memo-reveal="${esc(item.id)}">👁 点击翻开答案 / 译文 / 改写</div>`
     : `<div class="memo-back ${item.mono ? 'mono-block' : ''}" ${state.memo.hideAnswer ? `style="cursor:pointer;" title="点击再次遮挡" data-memo-reveal="${esc(item.id)}"` : ''}>
          <div>${formatMemoRichText(item.back)}</div>
+         ${p1Hook ? `<div class="mnemonic-pill">🧬 词根/速记：${esc(p1Hook)}</div>` : ''}
          ${item.note ? `<div class="memo-note">${formatMemoRichText(item.note)}</div>` : ''}
        </div>`;
 
@@ -4688,6 +6169,7 @@ function renderMemoCardHtml(item, showSectionTag = false) {
           ${speakBtn}
           ${starBtn}
           ${copyBtn}
+          ${wbDirectBtn}
           ${jumpBtn}
           <button class="btn btn-sm ${isDone ? 'btn-done' : ''}" data-memo-toggle="${esc(item.id)}">${isDone ? '✓ 已背会' : '标记已背'}</button>
         </div>
@@ -4765,6 +6247,7 @@ function renderMemoFlashcardHtml() {
   const isStar = !!state.memo.starred[item.id];
   const hasSpeech = !!extractEnglishForSpeech(item);
   const showCopy = !!item.mono || (item._secId === 'part5' && item.id.startsWith('m_p5_q')) || (item._secId === 'part6' && item.id.includes('essay'));
+  const p1Hook = getPart1MemoMnemonic(item);
 
   const frontRaw = state.memo.fcSwap ? item.back : item.front;
   const backRaw = state.memo.fcSwap ? item.front : item.back;
@@ -4801,6 +6284,7 @@ function renderMemoFlashcardHtml() {
         flipped
           ? `<div class="fc-answer">
                <div class="fc-back-text">${formatMemoRichText(backRaw)}</div>
+               ${p1Hook ? `<div class="mnemonic-pill">🧬 词根/速记：${esc(p1Hook)}</div>` : ''}
                ${item.note ? `<div class="memo-note">${formatMemoRichText(item.note)}</div>` : ''}
              </div>`
           : `<div class="fc-prompt-hint">👆 先在脑中回想答案，再点击卡片任意处翻面</div>`
@@ -4970,17 +6454,16 @@ function renderMemo() {
   const p6Targets = [...PART6_PAIRED.templates, ...PART6_PAIRED.essays.map((e) => e.essay).filter(Boolean)];
   const p6ActiveCnt = p6Targets.filter((it) => !!state.subjActive.p6[it.id]).length;
 
-  const wbLauncherHtml =
-    !isWbMode && (state.memo.secId === 'part5' || state.memo.secId === 'part6')
-      ? `<div class="sprint-banner">
-           <span>${
-             state.memo.secId === 'part5'
-               ? `✍️ Part V 改写主动实战工坊（已完成 ${p5ActiveCnt}/${PART5_SENTENCES.length} 句 · 解锁满额 15 分）`
-               : `📝 Part VI 摘要主动实战工坊（已完成 ${p6ActiveCnt}/${p6Targets.length} 项 · 模板挖空 + 4 红线检测）`
-           }</span>
+  // Always surface 30% Subjective Workbench prominently in `直接开背` regardless of active section
+  const wbLauncherHtml = !isWbMode
+    ? `<div class="sprint-banner">
+         <span>✍️ 30%主观实战（P5 ${p5ActiveCnt}/${PART5_SENTENCES.length} · P6 ${p6ActiveCnt}/${p6Targets.length}）<span class="mobile-hide"> — 手机4步组装 + 改写红线质检</span></span>
+         <div class="row-gap" style="flex-shrink:0;">
+           <button class="btn btn-sm" data-open-wb="formula">🎯 5分速览卡</button>
            <button class="btn btn-primary btn-sm" data-open-wb="${state.memo.secId === 'part6' ? 'p6' : 'p5'}">进入实战 →</button>
-         </div>`
-      : '';
+         </div>
+       </div>`
+    : '';
 
   const controlsHtml = isWbMode
     ? ''
@@ -5107,8 +6590,10 @@ function handleFlashcardUndo() {
   saveMemoMastered(state.memo.mastered, true);
   state.memo.fcSessionDone = undo.prevSessionDone;
   if (state.memo.daily.date === todayKey()) {
+    const deltaReverted = Math.max(0, Number(state.memo.daily.count || 0) - Number(undo.prevDailyCount || 0));
     state.memo.daily.count = undo.prevDailyCount;
-    writeLocalJson(LS_KEYS.memoDaily, state.memo.daily);
+    writeStorageJson(MEMO_DAILY_KEY, state.memo.daily);
+    if (deltaReverted > 0) bumpDailyAll(-deltaReverted);
   }
   state.memo.fcFlipped = true;
   state.memo.fcLastUndo = null;
@@ -5154,7 +6639,7 @@ function handleFlashcardAction(act) {
     const prevSessionDone = state.memo.fcSessionDone;
     const prevDailyCount = state.memo.daily.count;
 
-    // Leak (c) fix: retried card must be recalled cleanly once more before permanent mastery when queue has other cards
+    // Retried card must be recalled cleanly once more before permanent mastery when queue has other cards
     if (cur._retry && q.length >= 1) {
       pushFcUndo({
         queueSnapshot: snap,
@@ -5185,6 +6670,7 @@ function handleFlashcardAction(act) {
     saveMemoMastered(state.memo.mastered);
     state.memo.fcSessionDone += 1;
     state.memo.fcFlipped = false;
+    fx('ok');
     refreshMemoListInPlace();
     updateMemoCountersInPlace();
   } else if (act === 'skip') {
@@ -5221,23 +6707,38 @@ function bindFlashcardSwipe(stage) {
   let startX = -1;
   let startY = 0;
   let dx = 0;
+  let axis = null; // null | 'x' | 'y'
   let swiping = false;
   let suppressedClick = false;
   const hint = document.getElementById('fc-swipe-hint');
 
+  const resetVisual = () => {
+    startX = -1;
+    dx = 0;
+    axis = null;
+    swiping = false;
+    stage.classList.remove('swiping', 'swipe-ok', 'swipe-retry');
+    stage.style.transform = '';
+    if (hint) hint.textContent = '';
+  };
+
   stage.addEventListener(
     'touchstart',
     (e) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        resetVisual();
+        return;
+      }
       const tx = e.touches[0].clientX;
       // Ignore screen-edge touches so iOS Chrome Back/Forward swipe gestures are never hijacked
       if (tx < 24 || tx > window.innerWidth - 24) {
-        startX = -1;
+        resetVisual();
         return;
       }
       startX = tx;
       startY = e.touches[0].clientY;
       dx = 0;
+      axis = null;
       swiping = false;
       suppressedClick = false;
     },
@@ -5247,14 +6748,26 @@ function bindFlashcardSwipe(stage) {
   stage.addEventListener(
     'touchmove',
     (e) => {
-      if (startX < 0 || e.touches.length !== 1) return;
+      if (startX < 0) return;
+      if (e.touches.length !== 1) {
+        resetVisual();
+        return;
+      }
       const curX = e.touches[0].clientX - startX;
       const curY = e.touches[0].clientY - startY;
-      if (!swiping && Math.abs(curX) > 14 && Math.abs(curX) > Math.abs(curY) * 1.2) {
-        swiping = true;
-        stage.classList.add('swiping');
+      // Fix #39#10: lock gesture axis to prevent accidental swipes during vertical scroll
+      if (!axis) {
+        if (Math.abs(curY) > 12 && Math.abs(curY) >= Math.abs(curX)) {
+          axis = 'y';
+          return;
+        }
+        if (Math.abs(curX) > 14 && Math.abs(curX) > Math.abs(curY) * 1.2) {
+          axis = 'x';
+          swiping = true;
+          stage.classList.add('swiping');
+        }
       }
-      if (!swiping) return;
+      if (axis !== 'x' || !swiping) return;
       dx = curX;
       const canKnown = !!state.memo.fcFlipped;
       stage.style.transform = `translateX(${dx * 0.55}px) rotate(${dx * 0.02}deg)`;
@@ -5275,19 +6788,21 @@ function bindFlashcardSwipe(stage) {
     { passive: true }
   );
 
+  stage.addEventListener('touchcancel', () => {
+    resetVisual();
+  });
+
   stage.addEventListener('touchend', () => {
-    if (!swiping) {
-      startX = -1;
+    if (!swiping || axis !== 'x') {
+      resetVisual();
       return;
     }
-    startX = -1;
+    const finalDx = dx;
+    resetVisual();
     suppressedClick = true;
-    stage.classList.remove('swiping', 'swipe-ok', 'swipe-retry');
-    stage.style.transform = '';
-    if (hint) hint.textContent = '';
-    // Leak (c) fix: block right-swipe 'known' unless card has been flipped!
-    if (dx >= 65 && state.memo.fcFlipped) handleFlashcardAction('known');
-    else if (dx <= -65) handleFlashcardAction('retry');
+    // Block right-swipe 'known' unless card has been flipped!
+    if (finalDx >= 65 && state.memo.fcFlipped) handleFlashcardAction('known');
+    else if (finalDx <= -65) handleFlashcardAction('retry');
     setTimeout(() => { suppressedClick = false; }, 120);
   });
 
@@ -5303,13 +6818,72 @@ function bindFlashcardSwipe(stage) {
   );
 }
 
+function insertAtTextareaCaret(textarea, snippet) {
+  if (!textarea || typeof snippet !== 'string') return;
+  const val = textarea.value || '';
+  const start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : val.length;
+  const end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : val.length;
+  const needsLeadSpace = start > 0 && !/\s$/.test(val.slice(0, start)) && !/^\s/.test(snippet);
+  const textToInsert = (needsLeadSpace ? ' ' : '') + snippet;
+  const nextVal = val.slice(0, start) + textToInsert + val.slice(end);
+  textarea.value = nextVal;
+  const caretPos = start + textToInsert.length;
+  try {
+    textarea.focus();
+    textarea.setSelectionRange(caretPos, caretPos);
+  } catch {}
+}
+
+function stepPart5Idx(delta) {
+  if (!PART5_SENTENCES.length) return;
+  const visible = getP5VisibleIndices();
+  if (!visible.length) return;
+  const pos = visible.indexOf(state.memo.wbP5Idx);
+  if (pos >= 0) {
+    state.memo.wbP5Idx = visible[(pos + delta + visible.length) % visible.length];
+  } else {
+    state.memo.wbP5Idx = visible[0];
+  }
+  state.memo.wbP5Blanks = {};
+  state.memo.wbP5ActiveBlank = 0;
+}
+
 function bindWorkbenchEvents(scope) {
   scope.querySelectorAll('[data-wb-tab]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.memo.wbTab = el.dataset.wbTab === 'p6' ? 'p6' : 'p5';
-      state.memo.secId = state.memo.wbTab === 'p6' ? 'part6' : 'part5';
+      // Fix #39#16: stop Part VI timer when switching workbench tabs
+      stopWbP6Timer();
+      const t = el.dataset.wbTab;
+      state.memo.wbTab = t === 'p6' ? 'p6' : t === 'formula' ? 'formula' : 'p5';
+      if (state.memo.wbTab === 'p6') state.memo.secId = 'part6';
+      else if (state.memo.wbTab === 'p5') state.memo.secId = 'part5';
       saveMemoPrefs();
       refreshMemoListInPlace();
+    });
+  });
+
+  // 5-Min Formula Card bindings
+  scope.querySelector('[data-action="wb-formula-toggle-mask"]')?.addEventListener('click', () => {
+    state.memo.wbFormulaMasked = !state.memo.wbFormulaMasked;
+    refreshMemoListInPlace();
+  });
+
+  scope.querySelectorAll('[data-formula-unmask]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (state.memo.wbFormulaMasked) {
+        el.classList.toggle('is-unmasked');
+      }
+    });
+  });
+
+  scope.querySelectorAll('[data-speak-word]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.memo.wbFormulaMasked) {
+        el.querySelectorAll('[data-formula-unmask]').forEach((s) => s.classList.add('is-unmasked'));
+      }
+      speakEnglish(el.dataset.speakWord);
+      fx('tap');
     });
   });
 
@@ -5319,6 +6893,17 @@ function bindWorkbenchEvents(scope) {
       state.memo.wbP5Mode = el.dataset.p5Mode === 'rewrite' ? 'rewrite' : 'cloze';
       refreshMemoListInPlace();
     });
+  });
+
+  scope.querySelector('[data-action="wb-p5-toggle-unfinished"]')?.addEventListener('click', () => {
+    state.memo.wbP5UnfinishedOnly = !state.memo.wbP5UnfinishedOnly;
+    const visible = getP5VisibleIndices();
+    if (visible.length && !visible.includes(state.memo.wbP5Idx)) {
+      state.memo.wbP5Idx = visible[0];
+      state.memo.wbP5Blanks = {};
+      state.memo.wbP5ActiveBlank = 0;
+    }
+    refreshMemoListInPlace();
   });
 
   const p5Sel = scope.querySelector('#wb-p5-sel');
@@ -5331,20 +6916,19 @@ function bindWorkbenchEvents(scope) {
     });
   }
 
-  scope.querySelector('[data-action="wb-p5-prev"]')?.addEventListener('click', () => {
-    if (!PART5_SENTENCES.length) return;
-    state.memo.wbP5Idx = (state.memo.wbP5Idx - 1 + PART5_SENTENCES.length) % PART5_SENTENCES.length;
-    state.memo.wbP5Blanks = {};
-    state.memo.wbP5ActiveBlank = 0;
-    refreshMemoListInPlace();
+  scope.querySelectorAll('[data-action="wb-p5-prev"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      stepPart5Idx(-1);
+      refreshMemoListInPlace();
+    });
   });
 
-  scope.querySelector('[data-action="wb-p5-next"]')?.addEventListener('click', () => {
-    if (!PART5_SENTENCES.length) return;
-    state.memo.wbP5Idx = (state.memo.wbP5Idx + 1) % PART5_SENTENCES.length;
-    state.memo.wbP5Blanks = {};
-    state.memo.wbP5ActiveBlank = 0;
-    refreshMemoListInPlace();
+  // Fix #39#1: bind ALL wb-p5-next buttons (nav bar + post-cloze completion banner)
+  scope.querySelectorAll('[data-action="wb-p5-next"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      stepPart5Idx(1);
+      refreshMemoListInPlace();
+    });
   });
 
   scope.querySelector('[data-action="wb-p5-speak"]')?.addEventListener('click', () => {
@@ -5371,6 +6955,7 @@ function bindWorkbenchEvents(scope) {
       const chosen = el.dataset.p5Choice;
       const ok = chosen.toLowerCase() === blank.targetWord.toLowerCase();
       state.memo.wbP5Blanks[bidx] = { chosen, ok };
+      fx(ok ? 'ok' : 'bad');
       if (ok) {
         const nextOpen = cloze.blanks.find((b) => !state.memo.wbP5Blanks[b.idx]?.ok);
         if (nextOpen) {
@@ -5380,6 +6965,19 @@ function bindWorkbenchEvents(scope) {
           updateMemoCountersInPlace();
         }
       }
+      refreshMemoListInPlace();
+    });
+  });
+
+  scope.querySelectorAll('[data-p5-move]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
+      if (!item) return;
+      const moveQuiz = extractPart5StructureMove(item);
+      const chosen = el.dataset.p5Move;
+      const ok = chosen === moveQuiz.answer;
+      state.memo.wbP5MoveAnswered[item.id] = { chosen, ok };
+      fx(ok ? 'ok' : 'bad');
       refreshMemoListInPlace();
     });
   });
@@ -5395,21 +6993,44 @@ function bindWorkbenchEvents(scope) {
   });
 
   scope.querySelector('[data-action="wb-p5-reset-cloze"]')?.addEventListener('click', () => {
+    const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
     state.memo.wbP5Blanks = {};
     state.memo.wbP5ActiveBlank = 0;
+    if (item) delete state.memo.wbP5MoveAnswered[item.id];
     refreshMemoListInPlace();
   });
 
+  // Targeted DOM toggles in Part V Rewrite (preserve iOS keyboard focus!)
   scope.querySelector('[data-action="wb-p5-toggle-swaps"]')?.addEventListener('click', () => {
     state.memo.wbP5ShowSwapHints = !state.memo.wbP5ShowSwapHints;
-    refreshMemoListInPlace();
+    const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
+    const swapsBox = document.getElementById('wb-p5-swaps-box');
+    const swapsBtn = document.getElementById('wb-p5-swaps-btn');
+    if (swapsBox && item) {
+      const cloze = buildPart5PivotCloze(item, PART5_SENTENCES);
+      swapsBox.innerHTML = renderP5SwapsBoxHtml(cloze);
+      swapsBtn?.classList.toggle('btn-soft', state.memo.wbP5ShowSwapHints);
+    } else {
+      refreshMemoListInPlace();
+    }
   });
 
   scope.querySelector('[data-action="wb-p5-toggle-model"]')?.addEventListener('click', () => {
     const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
     if (!item) return;
     state.memo.wbP5ShowModel[item.id] = !state.memo.wbP5ShowModel[item.id];
-    refreshMemoListInPlace();
+    const modelBox = document.getElementById('wb-p5-model-box');
+    const modelBtn = document.getElementById('wb-p5-model-btn');
+    if (modelBox) {
+      const isOpen = !!state.memo.wbP5ShowModel[item.id];
+      modelBox.innerHTML = renderP5ModelBoxHtml(item);
+      if (modelBtn) {
+        modelBtn.classList.toggle('btn-soft', isOpen);
+        modelBtn.textContent = isOpen ? '隐藏范句' : '对照官方范句';
+      }
+    } else {
+      refreshMemoListInPlace();
+    }
   });
 
   const bindP5CompleteBtn = (container) => {
@@ -5418,11 +7039,10 @@ function bindWorkbenchEvents(scope) {
       if (!item) return;
       const wasDone = !!state.subjActive.p5[item.id];
       markSubjActive('p5', item.id);
+      fx('ok');
       updateMemoCountersInPlace();
       if (wasDone) {
-        state.memo.wbP5Idx = (state.memo.wbP5Idx + 1) % PART5_SENTENCES.length;
-        state.memo.wbP5Blanks = {};
-        state.memo.wbP5ActiveBlank = 0;
+        stepPart5Idx(1);
       }
       refreshMemoListInPlace();
     });
@@ -5430,23 +7050,49 @@ function bindWorkbenchEvents(scope) {
   bindP5CompleteBtn(scope);
 
   const p5Textarea = scope.querySelector('#wb-p5-textarea');
+  const syncP5DraftAndLint = () => {
+    const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
+    if (!item || !p5Textarea) return;
+    state.memo.wbP5Drafts[item.id] = p5Textarea.value;
+    saveWbDrafts();
+    const lintRoot = document.getElementById('wb-p5-lint');
+    if (lintRoot) {
+      lintRoot.innerHTML = renderP5LintHtml(item, p5Textarea.value);
+      bindP5CompleteBtn(lintRoot);
+    }
+  };
   if (p5Textarea) {
-    p5Textarea.addEventListener('input', () => {
-      const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
-      if (!item) return;
-      state.memo.wbP5Drafts[item.id] = p5Textarea.value;
-      const lintRoot = document.getElementById('wb-p5-lint');
-      if (lintRoot) {
-        lintRoot.innerHTML = renderP5LintHtml(item, p5Textarea.value);
-        bindP5CompleteBtn(lintRoot);
-      }
-    });
+    p5Textarea.addEventListener('input', syncP5DraftAndLint);
   }
+
+  scope.querySelector('[data-action="wb-p5-load-source"]')?.addEventListener('click', () => {
+    const item = PART5_SENTENCES[state.memo.wbP5Idx % Math.max(1, PART5_SENTENCES.length)];
+    if (!item || !p5Textarea) return;
+    p5Textarea.value = item.front;
+    try {
+      p5Textarea.focus();
+      p5Textarea.setSelectionRange(item.front.length, item.front.length);
+    } catch {}
+    fx('tap');
+    syncP5DraftAndLint();
+  });
+
+  scope.querySelectorAll('[data-p5-insert]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (!p5Textarea) return;
+      insertAtTextareaCaret(p5Textarea, el.dataset.p5Insert || '');
+      fx('tap');
+      syncP5DraftAndLint();
+    });
+  });
 
   // Part VI Workbench bindings
   scope.querySelectorAll('[data-p6-sub]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.memo.wbP6SubMode = el.dataset.p6Sub === 'essay' ? 'essay' : 'tpl';
+      // Fix #39#16: stop Part VI timer when leaving essay sub-mode
+      stopWbP6Timer();
+      const s = el.dataset.p6Sub;
+      state.memo.wbP6SubMode = s === 'essay' ? 'essay' : s === 'asm' ? 'asm' : 'tpl';
       refreshMemoListInPlace();
     });
   });
@@ -5503,6 +7149,7 @@ function bindWorkbenchEvents(scope) {
     const tpl = tpls[state.memo.wbP6TplIdx % Math.max(1, tpls.length)];
     if (!tpl) return;
     markSubjActive('p6', tpl.id);
+    fx('ok');
     updateMemoCountersInPlace();
     refreshMemoListInPlace();
   });
@@ -5514,19 +7161,87 @@ function bindWorkbenchEvents(scope) {
     });
   });
 
+  // Part VI 4-Step Assembler bindings
+  scope.querySelectorAll('[data-p6-asm-slot]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const essays = PART6_PAIRED.essays || [];
+      const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+      const pair = essays[eIdx];
+      if (!pair) return;
+      const eid = getPart6EssayId(pair, eIdx);
+      const slotKey = el.dataset.p6AsmSlot;
+      const choiceId = el.dataset.p6AsmChoice;
+      if (!state.memo.wbP6AsmSelections[eid]) state.memo.wbP6AsmSelections[eid] = {};
+      state.memo.wbP6AsmSelections[eid][slotKey] = choiceId;
+      const asmData = getPart6AssemblerData(pair);
+      const slot = asmData.slots.find((s) => s.key === slotKey);
+      const chosenObj = slot?.choices.find((c) => c.id === choiceId);
+      fx(chosenObj?.ok ? 'ok' : 'bad');
+      refreshMemoListInPlace();
+    });
+  });
+
+  scope.querySelector('[data-action="wb-p6-asm-toggle-source"]')?.addEventListener('click', () => {
+    state.memo.wbP6AsmShowSource = !state.memo.wbP6AsmShowSource;
+    refreshMemoListInPlace();
+  });
+
+  scope.querySelector('[data-action="wb-p6-asm-reset"]')?.addEventListener('click', () => {
+    const essays = PART6_PAIRED.essays || [];
+    const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+    const pair = essays[eIdx];
+    if (!pair) return;
+    state.memo.wbP6AsmSelections[getPart6EssayId(pair, eIdx)] = {};
+    refreshMemoListInPlace();
+  });
+
+  scope.querySelector('[data-action="wb-p6-asm-import"]')?.addEventListener('click', () => {
+    const essays = PART6_PAIRED.essays || [];
+    const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+    const pair = essays[eIdx];
+    if (!pair) return;
+    const eid = getPart6EssayId(pair, eIdx);
+    const asmData = getPart6AssemblerData(pair);
+    const assembled = assemblePart6Draft(asmData, state.memo.wbP6AsmSelections[eid] || {});
+    if (!assembled) return;
+    state.memo.wbP6Drafts[eid] = assembled;
+    saveWbDrafts();
+    state.memo.wbP6SubMode = 'essay';
+    fx('tap');
+    refreshMemoListInPlace();
+  });
+
+  scope.querySelector('[data-action="wb-p6-asm-pass"]')?.addEventListener('click', () => {
+    const essays = PART6_PAIRED.essays || [];
+    const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+    const pair = essays[eIdx];
+    if (!pair) return;
+    const eid = getPart6EssayId(pair, eIdx);
+    markSubjActive('p6', eid);
+    fx('win');
+    updateMemoCountersInPlace();
+    refreshMemoListInPlace();
+  });
+
+  // Part VI Timed Essay Workbench bindings
   scope.querySelector('[data-action="wb-p6-timer-toggle"]')?.addEventListener('click', () => {
     if (state.memo.wbP6TimerRunning) {
       stopWbP6Timer();
       refreshMemoListInPlace();
     } else {
       stopWbP6Timer();
+      // Fix #39#16: reset to 15:00 if restarting from 00:00
+      if (state.memo.wbP6TimerSecs <= 0) state.memo.wbP6TimerSecs = 15 * 60;
       state.memo.wbP6TimerRunning = true;
       wbP6TimerId = setInterval(() => {
         if (!state.memo.wbP6TimerRunning) return;
         state.memo.wbP6TimerSecs = Math.max(0, state.memo.wbP6TimerSecs - 1);
         const tEl = document.getElementById('wb-p6-timer-val');
         if (tEl) tEl.textContent = `⏱ ${fmtClock(state.memo.wbP6TimerSecs)}`;
-        if (state.memo.wbP6TimerSecs === 0) stopWbP6Timer();
+        if (state.memo.wbP6TimerSecs === 0) {
+          stopWbP6Timer();
+          refreshMemoListInPlace();
+        }
       }, 1000);
       refreshMemoListInPlace();
     }
@@ -5538,23 +7253,58 @@ function bindWorkbenchEvents(scope) {
     refreshMemoListInPlace();
   });
 
+  // Targeted DOM toggles in Part VI Essay mode (preserve iOS keyboard focus & source scrollTop!)
   scope.querySelector('[data-action="wb-p6-toggle-zh"]')?.addEventListener('click', () => {
     state.memo.wbP6ShowPassageZh = !state.memo.wbP6ShowPassageZh;
-    refreshMemoListInPlace();
+    const essays = PART6_PAIRED.essays || [];
+    const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+    const pair = essays[eIdx];
+    const srcBox = document.getElementById('wb-p6-source-box');
+    const zhBtn = document.getElementById('wb-p6-zh-btn');
+    if (srcBox && pair) {
+      const prevTop = srcBox.scrollTop;
+      srcBox.innerHTML = renderP6SourceBoxHtml(pair.passage);
+      srcBox.scrollTop = prevTop;
+      if (zhBtn) {
+        zhBtn.classList.toggle('btn-soft', state.memo.wbP6ShowPassageZh);
+        zhBtn.textContent = state.memo.wbP6ShowPassageZh ? '藏译文' : '译文';
+      }
+    } else {
+      refreshMemoListInPlace();
+    }
   });
 
   scope.querySelector('[data-action="wb-p6-toggle-verbs"]')?.addEventListener('click', () => {
     state.memo.wbP6ShowVerbs = !state.memo.wbP6ShowVerbs;
-    refreshMemoListInPlace();
+    const verbsBox = document.getElementById('wb-p6-verbs-box');
+    const verbsBtn = document.getElementById('wb-p6-verbs-btn');
+    if (verbsBox) {
+      verbsBox.innerHTML = renderP6VerbsBoxHtml();
+      verbsBtn?.classList.toggle('btn-soft', state.memo.wbP6ShowVerbs);
+    } else {
+      refreshMemoListInPlace();
+    }
   });
 
   scope.querySelector('[data-action="wb-p6-toggle-model"]')?.addEventListener('click', () => {
     const essays = PART6_PAIRED.essays || [];
-    const pair = essays[state.memo.wbP6EssayIdx % Math.max(1, essays.length)];
+    const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+    const pair = essays[eIdx];
     if (!pair) return;
-    const eid = pair.essay?.id || `p6_passage_${state.memo.wbP6EssayIdx}`;
+    const eid = getPart6EssayId(pair, eIdx);
     state.memo.wbP6ShowModel[eid] = !state.memo.wbP6ShowModel[eid];
-    refreshMemoListInPlace();
+    const modelBox = document.getElementById('wb-p6-model-box');
+    const modelBtn = document.getElementById('wb-p6-model-btn');
+    if (modelBox) {
+      const isOpen = !!state.memo.wbP6ShowModel[eid];
+      modelBox.innerHTML = renderP6ModelBoxHtml(pair.essay, eid);
+      if (modelBtn) {
+        modelBtn.classList.toggle('btn-soft', isOpen);
+        modelBtn.textContent = isOpen ? '隐藏满分范文' : '👀 对照满分范文';
+      }
+    } else {
+      refreshMemoListInPlace();
+    }
   });
 
   scope.querySelector('[data-action="wb-p6-speak-model"]')?.addEventListener('click', () => {
@@ -5566,10 +7316,12 @@ function bindWorkbenchEvents(scope) {
   const bindP6PassBtn = (container) => {
     container?.querySelector('[data-action="wb-p6-essay-pass"]')?.addEventListener('click', () => {
       const essays = PART6_PAIRED.essays || [];
-      const pair = essays[state.memo.wbP6EssayIdx % Math.max(1, essays.length)];
+      const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+      const pair = essays[eIdx];
       if (!pair) return;
-      const eid = pair.essay?.id || `p6_passage_${state.memo.wbP6EssayIdx}`;
+      const eid = getPart6EssayId(pair, eIdx);
       markSubjActive('p6', eid);
+      fx('win');
       updateMemoCountersInPlace();
       refreshMemoListInPlace();
     });
@@ -5577,20 +7329,60 @@ function bindWorkbenchEvents(scope) {
   bindP6PassBtn(scope);
 
   const p6Textarea = scope.querySelector('#wb-p6-textarea');
+  const syncP6DraftAndLint = () => {
+    const essays = PART6_PAIRED.essays || [];
+    const eIdx = state.memo.wbP6EssayIdx % Math.max(1, essays.length);
+    const pair = essays[eIdx];
+    if (!pair || !p6Textarea) return;
+    const eid = getPart6EssayId(pair, eIdx);
+    state.memo.wbP6Drafts[eid] = p6Textarea.value;
+    saveWbDrafts();
+    const lintRoot = document.getElementById('wb-p6-lint');
+    if (lintRoot) {
+      lintRoot.innerHTML = renderP6LintHtml(pair, p6Textarea.value, eIdx);
+      bindP6PassBtn(lintRoot);
+    }
+  };
   if (p6Textarea) {
-    p6Textarea.addEventListener('input', () => {
-      const essays = PART6_PAIRED.essays || [];
-      const pair = essays[state.memo.wbP6EssayIdx % Math.max(1, essays.length)];
-      if (!pair) return;
-      const eid = pair.essay?.id || `p6_passage_${state.memo.wbP6EssayIdx}`;
-      state.memo.wbP6Drafts[eid] = p6Textarea.value;
-      const lintRoot = document.getElementById('wb-p6-lint');
-      if (lintRoot) {
-        lintRoot.innerHTML = renderP6LintHtml(pair, p6Textarea.value);
-        bindP6PassBtn(lintRoot);
-      }
-    });
+    p6Textarea.addEventListener('input', syncP6DraftAndLint);
   }
+
+  scope.querySelectorAll('[data-p6-fill-tpl]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (!p6Textarea) return;
+      const ti = Number(el.dataset.p6FillTpl) || 0;
+      const tpl = PART5_6_FORMULA_CARD.part6.templates[ti] || PART5_6_FORMULA_CARD.part6.templates[0];
+      if (!tpl) return;
+      p6Textarea.value = tpl.text;
+      try {
+        p6Textarea.focus();
+        const firstBracket = tpl.text.indexOf('[');
+        if (firstBracket >= 0) {
+          const closeBracket = tpl.text.indexOf(']', firstBracket);
+          p6Textarea.setSelectionRange(firstBracket, closeBracket >= 0 ? closeBracket + 1 : firstBracket);
+        }
+      } catch {}
+      fx('tap');
+      syncP6DraftAndLint();
+    });
+  });
+
+  scope.querySelectorAll('[data-p6-insert]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (!p6Textarea) return;
+      insertAtTextareaCaret(p6Textarea, el.dataset.p6Insert || '');
+      fx('tap');
+      syncP6DraftAndLint();
+    });
+  });
+
+  scope.querySelector('[data-action="wb-p6-merge-para"]')?.addEventListener('click', () => {
+    if (!p6Textarea) return;
+    p6Textarea.value = p6Textarea.value.replace(/\r?\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    try { p6Textarea.focus(); } catch {}
+    fx('tap');
+    syncP6DraftAndLint();
+  });
 }
 
 function bindMemoListEvents() {
@@ -5604,6 +7396,14 @@ function bindMemoListEvents() {
 
   const fcStage = scope.querySelector('#fc-stage');
   if (fcStage) bindFlashcardSwipe(fcStage);
+
+  scope.querySelectorAll('[data-open-wb]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = el.dataset.openWb;
+      openSubjectiveWorkbench(target === 'formula' ? 'formula' : target === 'p6' ? 'p6' : 'p5');
+    });
+  });
 
   scope.querySelector('[data-action="fc-undo"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -5672,6 +7472,7 @@ function bindMemoListEvents() {
       if (nextDone) {
         state.memo.mastered[id] = true;
         bumpMemoDailyCount(1);
+        fx('ok');
       } else {
         delete state.memo.mastered[id];
       }
@@ -5732,7 +7533,7 @@ function render() {
   const root = document.getElementById('app');
   if (!root) return;
 
-  // Save scrollable pane positions when re-rendering within the same view/question
+  // Fix #39#5: Save scrollable pane positions AND window.scrollY + wb-source-box when re-rendering within same context
   const nextCtxKey = getRenderContextKey();
   const sameContext = nextCtxKey === lastRenderContextKey;
   let savedScroll = null;
@@ -5740,22 +7541,29 @@ function render() {
     const passageEl = root.querySelector('.reading-drawer-wrap .sticky-passage');
     const qStackEl = root.querySelector('.reading-drawer-wrap > .reading-grid > .stack');
     const oneScreenBodyEl = root.querySelector('.one-screen-body');
+    const wbSourceEl = root.querySelector('.wb-source-box');
     savedScroll = {
+      winY: typeof window !== 'undefined' ? window.scrollY : null,
       passage: passageEl ? passageEl.scrollTop : null,
       qStack: qStackEl ? qStackEl.scrollTop : null,
       body: oneScreenBodyEl ? oneScreenBodyEl.scrollTop : null,
+      wbSource: wbSourceEl ? wbSourceEl.scrollTop : null,
     };
   }
   lastRenderContextKey = nextCtxKey;
 
   const zenActive = state.mode === 'memo' && state.memo.viewMode === 'card' && state.memo.zenMode;
   const curMockQ = state.mock.questions[state.mock.idx];
+  // Fix #39#3: require mistakeDrill.idx < queue.length so finishing retest immediately clears body.one-screen-mode
   const oneScreenActive =
     (state.mode === 'drill' && state.drillPart !== 'p4') ||
     state.mode === 'sprint' ||
     (state.mode === 'memo' && state.memo.viewMode === 'card') ||
     (state.mode === 'mock' && !!curMockQ && !curMockQ.passage && !state.mock.submitted) ||
-    (state.mode === 'mistakes' && state.mistakeDrill.active && state.mistakeDrill.queue.length > 0);
+    (state.mode === 'mistakes' &&
+      state.mistakeDrill.active &&
+      state.mistakeDrill.queue.length > 0 &&
+      state.mistakeDrill.idx < state.mistakeDrill.queue.length);
   const readingSplitActive =
     (state.mode === 'drill' && state.drillPart === 'p4') ||
     (state.mode === 'mock' && !!curMockQ && !!curMockQ.passage && !state.mock.submitted);
@@ -5780,17 +7588,27 @@ function render() {
     const passageEl = root.querySelector('.reading-drawer-wrap .sticky-passage');
     const qStackEl = root.querySelector('.reading-drawer-wrap > .reading-grid > .stack');
     const oneScreenBodyEl = root.querySelector('.one-screen-body');
+    const wbSourceEl = root.querySelector('.wb-source-box');
     if (passageEl && savedScroll.passage !== null) passageEl.scrollTop = savedScroll.passage;
     if (qStackEl && savedScroll.qStack !== null) qStackEl.scrollTop = savedScroll.qStack;
     if (oneScreenBodyEl && savedScroll.body !== null) oneScreenBodyEl.scrollTop = savedScroll.body;
+    if (wbSourceEl && savedScroll.wbSource !== null) wbSourceEl.scrollTop = savedScroll.wbSource;
+    if (savedScroll.winY !== null && !oneScreenActive && !readingSplitActive) {
+      window.scrollTo(0, savedScroll.winY);
+    }
   }
 
-  // Keep active horizontal pill / mock question dot visible on mobile screens
+  // Fix #39#5: Horizontal-only centering for .scroll-row & .nav-dots (NEVER vertical scrollIntoView on .tabs!)
   requestAnimationFrame(() => {
-    document.querySelectorAll('.scroll-row .active, .tabs .active, .nav-dots .current').forEach((el) => {
+    document.querySelectorAll('.scroll-row .active, .nav-dots .current').forEach((el) => {
+      const parent = el.closest('.scroll-row, .nav-dots');
+      if (!parent || parent.scrollWidth <= parent.clientWidth) return;
+      const targetLeft = Math.max(0, el.offsetLeft - (parent.clientWidth - el.offsetWidth) / 2);
       try {
-        el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-      } catch {}
+        parent.scrollTo({ left: targetLeft, behavior: 'auto' });
+      } catch {
+        parent.scrollLeft = targetLeft;
+      }
     });
   });
 }
@@ -5799,27 +7617,65 @@ function bindCardSwipe(container, { onSwipeLeft, onSwipeRight }) {
   if (!container) return;
   let startX = -1;
   let startY = 0;
+  let axis = null; // null | 'x' | 'y'
+  const reset = () => {
+    startX = -1;
+    axis = null;
+  };
   container.addEventListener(
     'touchstart',
     (e) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        reset();
+        return;
+      }
+      // Fix #39#10: ignore touches inside scrollable sub-boxes / form inputs
+      if (e.target?.closest?.('.wb-source-box, .sticky-passage, .console-drawer, textarea, input, select')) {
+        reset();
+        return;
+      }
       const tx = e.touches[0].clientX;
       if (tx < 24 || tx > window.innerWidth - 24) {
-        startX = -1;
+        reset();
         return;
       }
       startX = tx;
       startY = e.touches[0].clientY;
+      axis = null;
     },
     { passive: true }
   );
   container.addEventListener(
+    'touchmove',
+    (e) => {
+      if (startX < 0) return;
+      if (e.touches.length !== 1) {
+        reset();
+        return;
+      }
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      if (!axis) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+          axis = 'y';
+        } else if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          axis = 'x';
+        }
+      }
+    },
+    { passive: true }
+  );
+  container.addEventListener('touchcancel', reset, { passive: true });
+  container.addEventListener(
     'touchend',
     (e) => {
-      if (startX < 0 || !e.changedTouches?.length) return;
+      if (startX < 0 || axis !== 'x' || !e.changedTouches?.length) {
+        reset();
+        return;
+      }
       const dx = e.changedTouches[0].clientX - startX;
       const dy = e.changedTouches[0].clientY - startY;
-      startX = -1;
+      reset();
       if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
       if (dx < 0 && typeof onSwipeLeft === 'function') onSwipeLeft();
       else if (dx > 0 && typeof onSwipeRight === 'function') onSwipeRight();
@@ -5828,13 +7684,17 @@ function bindCardSwipe(container, { onSwipeLeft, onSwipeRight }) {
   );
 }
 
-function scrollPassageToPara(paraIdx) {
+function scrollPassageToPara(paraIdx, containerSelector = '.sticky-passage') {
   requestAnimationFrame(() => {
     try {
+      const container = document.querySelector(containerSelector);
       const target =
-        document.querySelector(`.sticky-passage [data-para-idx="${paraIdx}"]`) ||
-        document.querySelector('.para.hl');
-      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        container?.querySelector(`[data-para-idx="${paraIdx}"]`) ||
+        container?.querySelector('.para.hl');
+      if (container && target) {
+        const targetTop = Math.max(0, target.offsetTop - Math.max(16, (container.clientHeight - target.offsetHeight) / 3));
+        container.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }
     } catch {}
   });
 }
@@ -5842,14 +7702,25 @@ function scrollPassageToPara(paraIdx) {
 function bindEvents() {
   document.querySelectorAll('[data-mode]').forEach((el) => {
     el.addEventListener('click', () => {
+      const nextMode = el.dataset.mode;
       cancelDrillAutoNext();
       cancelMockSubmitConfirm();
       clearConfirmGuard();
-      if (el.dataset.mode !== 'memo') {
+      pauseMockIfLeaving(nextMode);
+      if (nextMode !== 'drill') stopReadingTimer();
+      if (nextMode !== 'memo') {
         stopMemoAutoPlay();
         stopWbP6Timer();
       }
-      state.mode = el.dataset.mode;
+      state.consoleOpen = false;
+      state.mode = nextMode;
+      // Fix #39#15: reset hesitation clock when returning to drill/sprint unanswered
+      if (nextMode === 'drill' && state.drillSelected === null) {
+        state.drillQuestionShownAt = Date.now();
+      }
+      if (nextMode === 'sprint' && !state.sprint.finished && state.sprint.selected === null) {
+        state.sprint.questionShownAt = Date.now();
+      }
       if (state.mode === 'mock' && !state.mock.questions.length) initMockExam();
       else render();
     });
@@ -5859,17 +7730,88 @@ function bindEvents() {
     el.addEventListener('click', () => startMicroSprint());
   });
 
-  document.querySelector('[data-action="countdown-click"]')?.addEventListener('click', () => {
-    if (state.mode === 'stats') {
-      startMicroSprint();
-    } else {
-      cancelDrillAutoNext();
-      cancelMockSubmitConfirm();
-      stopMemoAutoPlay();
-      stopWbP6Timer();
-      state.mode = 'stats';
+  // 40h Sprint Console Drawer bindings
+  document.querySelector('[data-action="toggle-console"]')?.addEventListener('click', () => {
+    state.consoleOpen = !state.consoleOpen;
+    fx('tap');
+    render();
+  });
+  document.querySelector('[data-action="close-console"]')?.addEventListener('click', () => {
+    state.consoleOpen = false;
+    render();
+  });
+  document.querySelector('[data-action="console-sprint"]')?.addEventListener('click', () => {
+    startMicroSprint();
+  });
+  document.querySelector('[data-action="console-emergency"]')?.addEventListener('click', () => {
+    cancelDrillAutoNext();
+    cancelMockSubmitConfirm();
+    stopMemoAutoPlay();
+    stopWbP6Timer();
+    stopReadingTimer();
+    pauseMockIfLeaving('mistakes');
+    state.consoleOpen = false;
+    state.mode = 'mistakes';
+    state.mistakeDrill.active = false;
+    state.mistakesCompactMode = true;
+    render();
+  });
+  document.querySelector('[data-action="console-workbench"]')?.addEventListener('click', () => {
+    openSubjectiveWorkbench(state.memo.wbTab === 'p6' ? 'p6' : 'p5');
+  });
+  document.querySelector('[data-action="console-formula"]')?.addEventListener('click', () => {
+    openSubjectiveWorkbench('formula');
+  });
+  document.querySelector('[data-action="console-stats"]')?.addEventListener('click', () => {
+    cancelDrillAutoNext();
+    cancelMockSubmitConfirm();
+    stopMemoAutoPlay();
+    stopWbP6Timer();
+    stopReadingTimer();
+    pauseMockIfLeaving('stats');
+    state.consoleOpen = false;
+    state.mode = 'stats';
+    render();
+  });
+  document.querySelector('[data-action="toggle-sound-fx"]')?.addEventListener('click', () => {
+    state.soundFx = !state.soundFx;
+    saveDrillPrefs();
+    if (state.soundFx) playUiSound('tap');
+    render();
+  });
+  document.querySelector('[data-action="toggle-drill-autospeak"]')?.addEventListener('click', () => {
+    state.drillAutoSpeak = !state.drillAutoSpeak;
+    saveDrillPrefs();
+    render();
+  });
+
+  // Global word-speak chips (Part I lookalike twins, etc.)
+  document.querySelectorAll('[data-speak-word]').forEach((el) => {
+    if (el.closest('#memo-list-root')) return; // handled in bindWorkbenchEvents
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      speakEnglish(el.dataset.speakWord);
+      fx('tap');
+    });
+  });
+
+  // Global Distractor Elimination sidecar buttons & right-click toggle
+  document.querySelectorAll('[data-elim-btn]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleOptionEliminated(el.dataset.elimBtn, el.dataset.elimKey || '', el.dataset.elimOpt || '');
+      fx('tap');
       render();
-    }
+    });
+  });
+  document.querySelectorAll('[data-elim-ctx]').forEach((el) => {
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleOptionEliminated(el.dataset.elimCtx, el.dataset.elimKey || '', el.dataset.elimOpt || '');
+      fx('tap');
+      render();
+    });
   });
 
   document.querySelectorAll('[data-toggle-qstar]').forEach((el) => {
@@ -5891,10 +7833,13 @@ function bindEvents() {
     });
   });
 
+  // Fix #39#17: 1-click theme toggle respecting system dark preference + localStorage persistence
   document.querySelectorAll('[data-action="toggle-theme"]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.theme = state.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', state.theme);
+      const nextTheme = isEffectiveDark() ? 'light' : 'dark';
+      state.theme = nextTheme;
+      saveTheme(nextTheme);
+      document.documentElement.setAttribute('data-theme', nextTheme);
       syncThemeColorMeta();
       render();
     });
@@ -5924,8 +7869,13 @@ function bindEvents() {
   document.querySelectorAll('[data-dpart]').forEach((el) => {
     el.addEventListener('click', () => {
       cancelDrillAutoNext();
+      if (el.dataset.dpart !== 'p4') stopReadingTimer();
       state.drillPart = el.dataset.dpart;
       state.drillFilter = 'all';
+      if (state.drillPart === 'p4') {
+        state.readingPassageOpenedAt = Date.now();
+        state.readingPassageFinishedAt = 0;
+      }
       rebuildDrillQueue(false);
       render();
     });
@@ -5976,14 +7926,17 @@ function bindEvents() {
       render();
     }
   });
-  document.querySelector('[data-action="drill-mark-uncertain"]')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    cancelDrillAutoNext();
-    const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
-    if (!q) return;
-    markQuestionUncertain(q.id, state.drillSelected !== null);
-    if (state.drillSelected !== null) state.drillLastOutcome = 'manual-uncertain';
-    render();
+  // Fix #39#1: bind ALL drill-mark-uncertain buttons (feedback banner + footer 🎲 button)
+  document.querySelectorAll('[data-action="drill-mark-uncertain"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cancelDrillAutoNext();
+      const q = state.drillQueue[state.drillIdx % Math.max(1, state.drillQueue.length)];
+      if (!q) return;
+      markQuestionUncertain(q.id, state.drillSelected !== null);
+      if (state.drillSelected !== null) state.drillLastOutcome = 'manual-uncertain';
+      render();
+    });
   });
   document.querySelector('[data-action="drill-confirm-mastered"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -6001,13 +7954,23 @@ function bindEvents() {
     advanceDrill(-1);
   });
   document.querySelectorAll('[data-dopt]').forEach((el) => {
-    el.addEventListener('click', () => answerDrill(el.dataset.dopt));
+    el.addEventListener('click', () => {
+      const opt = el.dataset.dopt;
+      // Distractor elimination safety lock: tapping eliminated option restores it instead of submitting
+      if (el.classList.contains('eliminated')) {
+        toggleOptionEliminated('drill', el.dataset.elimKey || '', opt);
+        fx('tap');
+        render();
+        return;
+      }
+      answerDrill(opt);
+    });
   });
   document.querySelector('[data-action="save-current-mistake"]')?.addEventListener('click', async () => {
     const q = state.drillQueue[state.drillIdx % state.drillQueue.length];
     const ok = await saveMistakeDoc(q, true);
     if (ok) {
-      state.syncNotice = isCloudEnabled ? '已将该题收藏至你的云端错题本！' : '已将该题收藏至本地错题本！';
+      state.syncNotice = '已将该题收藏至你的云端错题本！';
       render();
     }
   });
@@ -6020,13 +7983,41 @@ function bindEvents() {
   // Reading (Part IV) controls
   document.querySelectorAll('[data-ridx]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.readingIdx = Number(el.dataset.ridx);
-      state.readingEvidencePara = -1;
-      state.readingShowZh = false;
-      state.readingRevealedZh = {};
-      state.readingFocusQi = 0;
+      switchReadingPassage(Number(el.dataset.ridx));
       render();
     });
+  });
+  document.querySelector('[data-action="next-reading-passage"]')?.addEventListener('click', () => {
+    switchReadingPassage(state.readingIdx + 1);
+    render();
+  });
+  document.querySelector('[data-action="toggle-reading-signals"]')?.addEventListener('click', () => {
+    state.readingShowSignals = !state.readingShowSignals;
+    render();
+  });
+  document.querySelector('[data-action="toggle-reading-timer"]')?.addEventListener('click', () => {
+    if (state.readingTimerRunning) {
+      stopReadingTimer();
+      render();
+    } else {
+      stopReadingTimer();
+      state.readingTimerRunning = true;
+      readingTimerId = setInterval(() => {
+        if (!state.readingTimerRunning || state.mode !== 'drill' || state.drillPart !== 'p4') {
+          stopReadingTimer();
+          return;
+        }
+        state.readingTimerSecs -= 1;
+        const valEl = document.getElementById('reading-timer-val');
+        const btnEl = document.getElementById('reading-timer-btn');
+        if (valEl) valEl.textContent = fmtReadingTimer(state.readingTimerSecs);
+        if (btnEl) {
+          btnEl.classList.toggle('is-over', state.readingTimerSecs < 0);
+          btnEl.classList.toggle('is-warn', state.readingTimerSecs >= 0 && state.readingTimerSecs <= 120);
+        }
+      }, 1000);
+      render();
+    }
   });
   document.querySelector('[data-action="toggle-reading-zh"]')?.addEventListener('click', () => {
     state.readingShowZh = !state.readingShowZh;
@@ -6037,17 +8028,26 @@ function bindEvents() {
     state.readingShowPassageMobile = !state.readingShowPassageMobile;
     render();
   });
-  document.querySelector('[data-action="reset-passage"]')?.addEventListener('click', () => {
-    BANK.part4[state.readingIdx].questions.forEach((q) => {
-      delete state.readingAnswers[q.id];
-      delete state.readingRevealedZh[q.id];
-      delete state.readingOptionOrder[q.id];
-      delete state.readingUsedLocator[q.id];
+  document.querySelectorAll('[data-action="reset-passage"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      stopReadingTimer();
+      BANK.part4[state.readingIdx].questions.forEach((q) => {
+        delete state.readingAnswers[q.id];
+        delete state.readingRevealedZh[q.id];
+        delete state.readingUsedZh[q.id];
+        delete state.readingOptionOrder[q.id];
+        delete state.readingUsedLocator[q.id];
+        delete state.readingEliminated[q.id];
+      });
+      state.readingEvidencePara = -1;
+      state.readingShowZh = false;
+      state.readingFocusQi = 0;
+      state.readingLastAnsweredQid = '';
+      state.readingTimerSecs = 10 * 60;
+      state.readingPassageOpenedAt = Date.now();
+      state.readingPassageFinishedAt = 0;
+      render();
     });
-    state.readingEvidencePara = -1;
-    state.readingShowZh = false;
-    state.readingFocusQi = 0;
-    render();
   });
   document.querySelectorAll('[data-para-jump]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -6092,10 +8092,18 @@ function bindEvents() {
     el.addEventListener('click', async () => {
       const qid = el.dataset.rqid;
       const val = el.dataset.ropt;
+      if (el.classList.contains('eliminated')) {
+        toggleOptionEliminated('reading', qid, val);
+        fx('tap');
+        render();
+        return;
+      }
       const passage = BANK.part4[state.readingIdx];
       const qObj = passage.questions.find((x) => x.id === qid);
       if (!qObj || state.readingAnswers[qid] !== undefined) return;
       state.readingAnswers[qid] = val;
+      state.readingLastAnsweredQid = qid;
+      state.readingEvidencePara = qObj.evidence_para;
       const ok = val === qObj.answer;
       bumpDailyAll(1);
 
@@ -6108,28 +8116,47 @@ function bindEvents() {
         explain: qObj.explain,
       };
 
+      const usedZhNow = !!(state.readingRevealedZh[qid] || state.readingShowZh);
+      if (usedZhNow) state.readingUsedZh[qid] = true;
+      let shouldClearSingleMistake = false;
+
       if (ok) {
-        const usedReadingHint = !!(
-          state.readingUsedLocator[qid] ||
-          state.readingRevealedZh[qid] ||
-          state.readingShowZh
-        );
+        fx('ok');
+        const usedReadingHint = !!(state.readingUsedLocator[qid] || usedZhNow);
         if (usedReadingHint) {
           recordDrillSrs(qid, 'hint');
         } else {
           const wasDue = isSrsItemDue(qid, state.drillSrsMeta);
           recordDrillSrs(qid, wasDue ? 'due-pass' : 'cold-pass');
+          const mRec = getActiveMistakesMap()[qid];
+          if (mRec && Number(mRec.wrongCount || 1) <= 1) shouldClearSingleMistake = true;
         }
       } else {
+        fx('bad');
         // Revoke drillMastered & demote to Box 0 on Part IV Drill miss + save local mistake fallback
         recordDrillSrs(qid, 'wrong');
         recordLocalMistake(mistakeObj);
       }
 
       const nextOpenQi = passage.questions.findIndex((x) => state.readingAnswers[x.id] === undefined);
-      if (nextOpenQi >= 0) state.readingFocusQi = nextOpenQi;
+      if (nextOpenQi >= 0) {
+        state.readingFocusQi = nextOpenQi;
+      } else {
+        state.readingPassageFinishedAt = Date.now();
+        stopReadingTimer();
+        const scoreCount = passage.questions.reduce(
+          (acc, x) => acc + (state.readingAnswers[x.id] === x.answer ? 1 : 0),
+          0
+        );
+        if (scoreCount >= 4) fx('win');
+      }
 
       render();
+      scrollPassageToPara(qObj.evidence_para);
+
+      if (shouldClearSingleMistake) {
+        removeMistakeDoc(qid).catch(() => {});
+      }
       if (canPersistPersonalData()) {
         try {
           await persistProgressDelta({ p4Total: 1, p4Correct: ok ? 1 : 0 });
@@ -6167,7 +8194,7 @@ function bindEvents() {
         true
       );
       if (ok) {
-        state.syncNotice = isCloudEnabled ? '已将该阅读错题收藏至你的云端错题本！' : '已将该阅读错题收藏至本地错题本！';
+        state.syncNotice = '已将该阅读错题收藏至你的云端错题本！';
         render();
       }
     });
@@ -6188,10 +8215,25 @@ function bindEvents() {
       render();
     });
   });
+  document.querySelectorAll('[data-mock-pjump]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mock.idx = Number(el.dataset.mockPjump);
+      state.mock.highlightPara = -1;
+      render();
+    });
+  });
   document.querySelectorAll('[data-mopt]').forEach((el) => {
     el.addEventListener('click', () => {
       if (state.mock.submitted) return;
-      state.mock.answers[state.mock.idx] = el.dataset.mopt;
+      const opt = el.dataset.mopt;
+      if (el.classList.contains('eliminated')) {
+        toggleOptionEliminated('mock', String(state.mock.idx), opt);
+        fx('tap');
+        render();
+        return;
+      }
+      state.mock.answers[state.mock.idx] = opt;
+      fx('tap');
       render();
     });
   });
@@ -6205,11 +8247,21 @@ function bindEvents() {
     state.mock.highlightPara = -1;
     render();
   });
+  document.querySelector('[data-action="mock-speak"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const cur = state.mock.questions[state.mock.idx];
+    if (cur) speakEnglish(getQuestionSpeechText(cur, state.mock.submitted));
+  });
   document.querySelector('[data-action="mock-flag"]')?.addEventListener('click', () => {
     state.mock.flags[state.mock.idx] = !state.mock.flags[state.mock.idx];
     render();
   });
+  document.querySelector('[data-action="mock-toggle-nav"]')?.addEventListener('click', () => {
+    state.mock.mobileNavOpen = !state.mock.mobileNavOpen;
+    render();
+  });
   document.querySelector('[data-action="mock-pause"]')?.addEventListener('click', () => {
+    if (state.mock.submitted) return;
     state.mock.running = !state.mock.running;
     render();
   });
@@ -6260,6 +8312,10 @@ function bindEvents() {
       scrollPassageToPara(pi);
     });
   });
+  document.querySelector('[data-action="toggle-mock-signals"]')?.addEventListener('click', () => {
+    state.mock.showSignals = !state.mock.showSignals;
+    render();
+  });
   document.querySelector('[data-action="toggle-mock-passage-zh"]')?.addEventListener('click', () => {
     state.mock.showPassageZh = !state.mock.showPassageZh;
     render();
@@ -6267,10 +8323,42 @@ function bindEvents() {
   document.querySelector('[data-action="save-mock-cloud"]')?.addEventListener('click', () => {
     if (state.mock.result) saveExamAttemptDoc(state.mock.result, state.mock.result.wrongList);
   });
+  bindCardSwipe(document.getElementById('mock-swipe-body'), {
+    onSwipeLeft: () => {
+      if (state.mock.idx < state.mock.questions.length - 1) {
+        state.mock.idx += 1;
+        state.mock.highlightPara = -1;
+        render();
+      }
+    },
+    onSwipeRight: () => {
+      if (state.mock.idx > 0) {
+        state.mock.idx -= 1;
+        state.mock.highlightPara = -1;
+        render();
+      }
+    },
+  });
 
   // Micro-Sprint controls
   document.querySelectorAll('[data-spopt]').forEach((el) => {
-    el.addEventListener('click', () => answerSprint(el.dataset.spopt));
+    el.addEventListener('click', () => {
+      const opt = el.dataset.spopt;
+      if (el.classList.contains('eliminated')) {
+        toggleOptionEliminated('sprint', String(state.sprint.idx), opt);
+        fx('tap');
+        render();
+        return;
+      }
+      answerSprint(opt);
+    });
+  });
+  document.querySelectorAll('[data-action="sprint-toggle-core48h"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.sprintCore48hOnly = !state.sprintCore48hOnly;
+      saveDrillPrefs();
+      startMicroSprint();
+    });
   });
   document.querySelector('[data-action="sprint-prev"]')?.addEventListener('click', () => advanceSprint(-1));
   document.querySelector('[data-action="sprint-next"]')?.addEventListener('click', () => advanceSprint(1));
@@ -6321,6 +8409,16 @@ function bindEvents() {
     state.mistakesShowAllUncertain = true;
     render();
   });
+  document.querySelectorAll('[data-mistakes-part]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mistakesPartFilter = el.dataset.mistakesPart || 'all';
+      render();
+    });
+  });
+  document.querySelector('[data-action="mistakes-toggle-stubborn"]')?.addEventListener('click', () => {
+    state.mistakesStubbornOnly = !state.mistakesStubbornOnly;
+    render();
+  });
   document.querySelectorAll('[data-compact-row]').forEach((el) => {
     const toggle = () => {
       const qid = el.dataset.compactRow;
@@ -6339,11 +8437,12 @@ function bindEvents() {
   document.querySelectorAll('[data-del-mistake]').forEach((el) => {
     el.addEventListener('click', () => removeMistakeDoc(el.dataset.delMistake));
   });
+  // Fix #39#11: resolve full BANK question FIRST so Part II mistake TTS reads the 4 English words!
   document.querySelectorAll('[data-mspeak]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const activeMistakes = getActiveMistakesMap();
-      const m = activeMistakes[el.dataset.mspeak] || lookupQuestionById(el.dataset.mspeak);
+      const qid = el.dataset.mspeak;
+      const m = lookupQuestionById(qid) || getActiveMistakesMap()[qid];
       if (m) speakEnglish(getQuestionSpeechText(m, true));
     });
   });
@@ -6357,8 +8456,7 @@ function bindEvents() {
     el.addEventListener('click', () => {
       state.mode = 'drill';
       state.drillPart = 'p4';
-      state.readingIdx = Number(el.dataset.uncertainP4) || 0;
-      state.readingEvidencePara = -1;
+      switchReadingPassage(Number(el.dataset.uncertainP4) || 0);
       state.readingShowPassageMobile = true;
       render();
     });
@@ -6370,7 +8468,9 @@ function bindEvents() {
     startUncertainRetest();
   });
   document.querySelector('[data-action="md-start"]')?.addEventListener('click', () => {
-    const queue = shuffle(Object.values(getActiveMistakesMap())).map((m) => ({
+    const filtered = getFilteredMistakesList();
+    if (!filtered.length) return;
+    const queue = shuffle(filtered).map((m) => ({
       ...m,
       _options: lookupOptionsForMistake(m),
     }));
@@ -6380,9 +8480,14 @@ function bindEvents() {
       queue,
       idx: 0,
       selected: null,
+      answers: {},
+      statuses: {},
+      eliminated: {},
       showZh: false,
       usedHint: false,
       showPassage: true,
+      showPassageZh: false,
+      highlightPara: -1,
       lastStatus: '',
     };
     render();
@@ -6397,31 +8502,62 @@ function bindEvents() {
     state.mistakeDrill.showPassage = !state.mistakeDrill.showPassage;
     render();
   });
-  document.querySelector('[data-action="toggle-md-zh"]')?.addEventListener('click', () => {
-    state.mistakeDrill.showZh = !state.mistakeDrill.showZh;
-    if (state.mistakeDrill.showZh && state.mistakeDrill.selected === null) state.mistakeDrill.usedHint = true;
+  document.querySelector('[data-action="md-toggle-passage-zh"]')?.addEventListener('click', () => {
+    state.mistakeDrill.showPassageZh = !state.mistakeDrill.showPassageZh;
     render();
+  });
+  document.querySelectorAll('[data-md-para-jump]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const pi = Number(el.dataset.mdParaJump);
+      state.mistakeDrill.showPassage = true;
+      state.mistakeDrill.highlightPara = pi;
+      render();
+      scrollPassageToPara(pi, '#md-p4-source-box');
+    });
+  });
+  // Fix #39#1: bind ALL toggle-md-zh buttons (prompt box + footer 💡 button)
+  document.querySelectorAll('[data-action="toggle-md-zh"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.mistakeDrill.showZh = !state.mistakeDrill.showZh;
+      if (state.mistakeDrill.showZh && state.mistakeDrill.selected === null) state.mistakeDrill.usedHint = true;
+      render();
+    });
   });
   document.querySelector('[data-action="md-speak"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const item = state.mistakeDrill.queue[state.mistakeDrill.idx];
     if (item) speakEnglish(getQuestionSpeechText(item, state.mistakeDrill.selected !== null));
   });
-  document.querySelector('[data-action="md-mark-uncertain"]')?.addEventListener('click', () => {
-    const item = state.mistakeDrill.queue[state.mistakeDrill.idx];
-    if (!item) return;
-    markQuestionUncertain(item.questionId, false);
-    render();
+  // Fix #39#1: bind ALL md-mark-uncertain buttons (feedback banner + footer 🎲 button)
+  document.querySelectorAll('[data-action="md-mark-uncertain"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = state.mistakeDrill.queue[state.mistakeDrill.idx];
+      if (!item) return;
+      markQuestionUncertain(item.questionId, false);
+      render();
+    });
   });
   document.querySelectorAll('[data-mdopt]').forEach((el) => {
     el.addEventListener('click', async () => {
       const md = state.mistakeDrill;
-      if (md.selected !== null) return;
+      const opt = el.dataset.mdopt;
+      if (el.classList.contains('eliminated')) {
+        toggleOptionEliminated('md', String(md.idx), opt);
+        fx('tap');
+        render();
+        return;
+      }
+      if (md.answers[md.idx] !== undefined || md.selected !== null) return;
       const item = md.queue[md.idx];
-      md.selected = el.dataset.mdopt;
+      if (!item) return;
+      md.selected = opt;
+      md.answers[md.idx] = opt;
       const ok = md.selected === item.answer;
       let shouldDeleteMistake = false;
       bumpDailyAll(1);
+      fx(ok ? 'ok' : 'bad');
 
       if (md.mode === 'srs-due') {
         if (ok && !md.usedHint) {
@@ -6448,7 +8584,7 @@ function bindEvents() {
           md.lastStatus = '✗ 复测失手 → 保留在 Box 0 并收录错题本';
         }
       } else {
-        // 'mistakes' mode with Leak (c) protection
+        // 'mistakes' mode with 2-pass stubborn protection
         if (ok && !md.usedHint) {
           if ((item.wrongCount || 1) >= 2 && !state.stubbornPassOnce[item.questionId]) {
             state.stubbornPassOnce[item.questionId] = true;
@@ -6474,6 +8610,8 @@ function bindEvents() {
           md.lastStatus = '✗ 仍需巩固（继续保留并退回 Box 0）';
         }
       }
+      md.statuses[md.idx] = md.lastStatus;
+      maybeAutoSpeakReveal(item);
 
       render();
       requestAnimationFrame(() => {
@@ -6495,42 +8633,17 @@ function bindEvents() {
     });
   });
   document.querySelector('[data-action="md-prev"]')?.addEventListener('click', () => {
-    if (state.mistakeDrill.idx <= 0) return;
-    state.mistakeDrill.idx -= 1;
-    state.mistakeDrill.selected = null;
-    state.mistakeDrill.showZh = false;
-    state.mistakeDrill.usedHint = false;
-    state.mistakeDrill.lastStatus = '';
-    render();
+    advanceMistakeDrill(-1);
   });
   document.querySelector('[data-action="md-next"]')?.addEventListener('click', () => {
-    state.mistakeDrill.idx += 1;
-    state.mistakeDrill.selected = null;
-    state.mistakeDrill.showZh = false;
-    state.mistakeDrill.usedHint = false;
-    state.mistakeDrill.lastStatus = '';
-    render();
+    advanceMistakeDrill(1);
   });
   bindCardSwipe(document.getElementById('md-swipe-body'), {
     onSwipeLeft: () => {
-      if (state.mistakeDrill.selected !== null) {
-        state.mistakeDrill.idx += 1;
-        state.mistakeDrill.selected = null;
-        state.mistakeDrill.showZh = false;
-        state.mistakeDrill.usedHint = false;
-        state.mistakeDrill.lastStatus = '';
-        render();
-      }
+      if (state.mistakeDrill.selected !== null) advanceMistakeDrill(1);
     },
     onSwipeRight: () => {
-      if (state.mistakeDrill.idx > 0) {
-        state.mistakeDrill.idx -= 1;
-        state.mistakeDrill.selected = null;
-        state.mistakeDrill.showZh = false;
-        state.mistakeDrill.usedHint = false;
-        state.mistakeDrill.lastStatus = '';
-        render();
-      }
+      if (state.mistakeDrill.idx > 0) advanceMistakeDrill(-1);
     },
   });
 
@@ -6552,8 +8665,10 @@ function bindEvents() {
   });
 
   document.querySelectorAll('[data-open-wb]').forEach((el) => {
+    if (el.closest('#memo-list-root')) return; // bound inside bindMemoListEvents
     el.addEventListener('click', () => {
-      openSubjectiveWorkbench(el.dataset.openWb === 'p6' ? 'p6' : 'p5');
+      const target = el.dataset.openWb;
+      openSubjectiveWorkbench(target === 'formula' ? 'formula' : target === 'p6' ? 'p6' : 'p5');
     });
   });
 
@@ -6711,12 +8826,53 @@ function bindEvents() {
   });
 }
 
-// Full-app keyboard shortcuts (desktop & iPad Magic Keyboard)
+// Full-app keyboard shortcuts (desktop & iPad Magic Keyboard, incl. Shift+1..4 / Shift+A..D distractor elimination)
 document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   const idxMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
+  const codeIdxMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, KeyA: 0, KeyB: 1, KeyC: 2, KeyD: 3 };
+
+  if (k === 'escape' && state.consoleOpen) {
+    state.consoleOpen = false;
+    render();
+    return;
+  }
+
+  // Shift + 1..4 / A..D toggles distractor elimination across Drill (P2–P4), Mock (P1–P4), Sprint & Retest
+  if (e.shiftKey && e.code in codeIdxMap) {
+    const optIdx = codeIdxMap[e.code];
+    let targetBtn = null;
+    if (state.mode === 'mock' && !state.mock.submitted) {
+      targetBtn = document.querySelector(`[data-mopt-idx="${optIdx}"][data-elim-ctx]`);
+    } else if (state.mode === 'sprint' && !state.sprint.finished && state.sprint.selected === null) {
+      targetBtn = document.querySelector(`[data-spidx="${optIdx}"][data-elim-ctx]`);
+    } else if (state.mode === 'mistakes' && state.mistakeDrill.active && state.mistakeDrill.selected === null) {
+      targetBtn = document.querySelector(`[data-mdidx="${optIdx}"][data-elim-ctx]`);
+    } else if (state.mode === 'drill' && state.drillPart === 'p4') {
+      const passage = BANK.part4[state.readingIdx];
+      if (passage) {
+        let qi = state.readingFocusQi;
+        if (!passage.questions[qi] || state.readingAnswers[passage.questions[qi].id] !== undefined) {
+          const openQi = passage.questions.findIndex((x) => state.readingAnswers[x.id] === undefined);
+          qi = openQi >= 0 ? openQi : qi;
+        }
+        targetBtn = document.querySelector(`[data-rq-opt="${qi}:${optIdx}"][data-elim-ctx]`);
+      }
+    } else if (state.mode === 'drill' && state.drillSelected === null) {
+      targetBtn = document.querySelector(`[data-didx="${optIdx}"][data-elim-ctx]`);
+    }
+    if (targetBtn) {
+      e.preventDefault();
+      toggleOptionEliminated(targetBtn.dataset.elimCtx, targetBtn.dataset.elimKey || '', targetBtn.dataset.elimOpt || '');
+      fx('tap');
+      render();
+    }
+    return;
+  }
+
+  if (e.shiftKey) return;
 
   // 1. Memo Flashcards
   if (state.mode === 'memo' && state.memo.viewMode === 'card') {
@@ -6831,16 +8987,14 @@ document.addEventListener('keydown', (e) => {
     } else if (k === 'r') {
       speakEnglish(q.prompt);
     } else if (k === 'u') {
-      document.querySelector(`[data-rq-uncertain="${q.id}"]`)?.click();
+      // Fix #39#20: target most recently answered question in this passage (or current focused q) so `u` works immediately after Q1–Q4
+      const targetQid = state.readingLastAnsweredQid || q.id;
+      document.querySelector(`[data-rq-uncertain="${targetQid}"]`)?.click();
     } else if (k === 'arrowleft') {
-      state.readingIdx = (state.readingIdx - 1 + BANK.part4.length) % BANK.part4.length;
-      state.readingEvidencePara = -1;
-      state.readingFocusQi = 0;
+      switchReadingPassage(state.readingIdx - 1);
       render();
     } else if (k === 'arrowright') {
-      state.readingIdx = (state.readingIdx + 1) % BANK.part4.length;
-      state.readingEvidencePara = -1;
-      state.readingFocusQi = 0;
+      switchReadingPassage(state.readingIdx + 1);
       render();
     }
     return;
@@ -6873,9 +9027,7 @@ document.addEventListener('keydown', (e) => {
 function syncThemeColorMeta() {
   const meta = document.getElementById('theme-color-meta');
   if (!meta) return;
-  const sysDark = window.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
-  const isDark = state.theme === 'dark' || (state.theme === null && sysDark);
-  meta.setAttribute('content', isDark ? '#0b1120' : '#f4f6fa');
+  meta.setAttribute('content', isEffectiveDark() ? '#0b1120' : '#f4f6fa');
 }
 
 async function triggerPwaInstall() {
@@ -6907,8 +9059,17 @@ function applyPwaUpdate() {
 }
 
 function initPwa() {
+  if (state.theme === 'dark' || state.theme === 'light') {
+    document.documentElement.setAttribute('data-theme', state.theme);
+  }
   syncThemeColorMeta();
-  window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', syncThemeColorMeta);
+  window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', () => {
+    syncThemeColorMeta();
+    if (state.theme === null) render();
+  });
+  window.matchMedia?.('(max-width: 639px)')?.addEventListener?.('change', () => {
+    if (state.mode === 'mock') render();
+  });
   window.matchMedia?.('(display-mode: standalone)')?.addEventListener?.('change', (e) => {
     state.pwa.isStandalone = e.matches || window.navigator.standalone === true;
     if (state.pwa.isStandalone) state.pwa.showGuide = false;
@@ -6917,6 +9078,7 @@ function initPwa() {
 
   window.addEventListener('online', () => {
     state.pwa.online = true;
+    flushLocalMistakesToCloud();
     render();
   });
   window.addEventListener('offline', () => {
@@ -6945,9 +9107,11 @@ function initPwa() {
     !import.meta.env?.DEV &&
     (window.location.protocol === 'https:' || window.location.hostname === 'localhost')
   ) {
+    // Fix #39#8: ignore initial SW claim on first visit (no prior controller) so page never double-reloads!
+    const hadController = Boolean(navigator.serviceWorker.controller);
     let reloadingForUpdate = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloadingForUpdate) return;
+      if (!hadController || reloadingForUpdate) return;
       reloadingForUpdate = true;
       window.location.reload();
     });
@@ -6985,9 +9149,9 @@ function initPwa() {
   }
 }
 
-// Init
+// Init (pass syncToCloud=false on boot so initial load never triggers premature sync or dirty flag)
 initPwa();
-rebuildDrillQueue();
+rebuildDrillQueue(false, false);
 if (state.mode === 'mock') {
   initMockExam();
 } else if (state.mode === 'sprint') {

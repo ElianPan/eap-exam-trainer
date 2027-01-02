@@ -53,6 +53,14 @@ function toIdSet(input) {
     }
     return out;
   }
+  if (input instanceof Map) {
+    for (const [k, v] of input.entries()) {
+      if (typeof k === 'string' && k.trim() && v && (!Array.isArray(v) || v.length > 0)) {
+        out.add(k.trim());
+      }
+    }
+    return out;
+  }
   if (Array.isArray(input)) {
     for (const v of input) {
       if (typeof v === 'string' && v.trim()) {
@@ -66,7 +74,7 @@ function toIdSet(input) {
   }
   if (typeof input === 'object') {
     for (const [k, v] of Object.entries(input)) {
-      if (v && k.trim()) out.add(k.trim());
+      if (v && (!Array.isArray(v) || v.length > 0) && k.trim()) out.add(k.trim());
     }
   }
   return out;
@@ -78,6 +86,14 @@ function toIdList(input) {
   if (input instanceof Set) {
     for (const v of input) {
       if (typeof v === 'string' && v.trim()) out.push(v.trim());
+    }
+    return out;
+  }
+  if (input instanceof Map) {
+    for (const [k, v] of input.entries()) {
+      if (typeof k === 'string' && k.trim() && v && (!Array.isArray(v) || v.length > 0)) {
+        out.push(k.trim());
+      }
     }
     return out;
   }
@@ -94,7 +110,7 @@ function toIdList(input) {
   }
   if (typeof input === 'object') {
     for (const [k, v] of Object.entries(input)) {
-      if (v && k.trim()) out.push(k.trim());
+      if (v && (!Array.isArray(v) || v.length > 0) && k.trim()) out.push(k.trim());
     }
   }
   return out;
@@ -995,28 +1011,41 @@ export function buildStratifiedMockQuestions({
     return { ...built, source: built.source ?? x.source, pts: 1, sec: 3 };
   });
 
-  // --- Part IV (up to 3 passages / 15 Qs, every question's options shuffled) ---
+  // --- Part IV (up to 3 passages / 15 Qs, weak-weighted when N > 3, every question's options shuffled) ---
   const part4Bank = Array.isArray(bank?.part4) ? bank.part4 : [];
+  const getPassageWeight = (passage) => {
+    const qs = Array.isArray(passage?.questions) ? passage.questions : [];
+    if (!qs.length) return 1;
+    let sum = 0;
+    for (const q of qs) sum += getWeight(q);
+    return sum / qs.length;
+  };
   const selectedPassages = part4Bank.length <= 3
     ? part4Bank
     : sampleWithoutReplacement(part4Bank, 3, {
-        weakWeighted: false,
-        getWeight: () => 1,
+        weakWeighted: Boolean(weakWeighted),
+        getWeight: getPassageWeight,
         shuffleFn: shuffle,
       });
 
   const q4 = [];
   selectedPassages.forEach((p, pi) => {
+    const origIdx = part4Bank.indexOf(p);
+    const bankPassageIdx = origIdx >= 0 ? origIdx : pi;
     const qs = Array.isArray(p?.questions) ? p.questions : [];
     qs.forEach((q, qi) => {
+      const qType = q.type || '';
       q4.push({
         id: q.id,
         part: 'p4',
         sec: 4,
         pts: 2,
-        passageIdx: pi,
-        type: q.type || '',
-        meta: `Part IV · Passage ${pi + 1} Q${qi + 1} (${q.type})`,
+        passageIdx: bankPassageIdx,
+        mockPassageIdx: pi,
+        type: qType,
+        qType,
+        // Omit qType from live meta so Mock exam does not leak IMRD paragraph hints pre-submit
+        meta: `Part IV · Passage ${pi + 1} Q${qi + 1}`,
         instruction: 'Read the passage and choose the best choice (2 pts):',
         passage: p,
         evidence_para: q.evidence_para,
@@ -1052,11 +1081,12 @@ export function buildStratifiedMockQuestions({
 }
 
 // ============================================================================
-// 4. Jan 4 Countdown Quota & 5-Min 15-Q Weak-Mix Micro-Sprint
+// 4. Jan 4 Countdown Quota, 40h Rescue Milestones & Balanced Micro-Sprint
 // ============================================================================
 
 /**
  * Computes the exam-countdown daily study quota plan.
+ * Aligned identically with `lib/proficiency.js`'s `countdownPlan.dailyTarget`.
  *
  * @param {object} [opts]
  * @returns {{ daysLeft: number, dailyTarget: number, remainingTotal: number, todayDone: number, pct: number, label: string }}
@@ -1125,12 +1155,153 @@ export function computeCountdownPlan({
 }
 
 /**
- * Builds a 5-minute weak-mix micro-sprint queue (Part I–III only for 1-screen mobile speed).
- * Priority order:
- * 1. Due SRS (`⏰到期复习`)
- * 2. Mistakes (`✗高频错题`)
- * 3. Uncertain (`🎲蒙对复测`)
- * 4. Unseen sorted by descending `crossPartMap[id]?.score` (`🔥跨卷母词` when score >= 3, else `🆕新题`)
+ * Builds the 5 concrete ~15–45 min 40-hour Zero-Coverage Rescue milestones
+ * ordered by real exam ROI: Part IV (30%) -> Part VI (15%) -> Part V (15%) ->
+ * Part II+III 48h High-Yield (25%) -> 70-pt Mock Exam.
+ *
+ * @param {object} [opts]
+ * @returns {Array<{ id: string, title: string, ptsLabel: string, progressText: string, estMins: number, done: boolean, action: object }>}
+ */
+export function compute40hRescueMilestones({
+  report = null,
+  bank = null,
+  activeP5Count = 0,
+  activeP6Count = 0,
+  examAttemptsCount = 0,
+  core48hRemaining = null,
+  core48hTotal = null,
+} = {}) {
+  const partsByKey = new Map();
+  if (Array.isArray(report?.parts)) {
+    for (const p of report.parts) {
+      if (p?.key) partsByKey.set(p.key, p);
+    }
+  }
+
+  const p4Part = partsByKey.get('p4');
+  const p2Part = partsByKey.get('p2');
+  const p3Part = partsByKey.get('p3');
+
+  const bankP4Total = Array.isArray(bank?.part4)
+    ? bank.part4.reduce((sum, p) => sum + (Array.isArray(p?.questions) ? p.questions.length : 0), 0)
+    : 0;
+  const p4Total = Math.max(0, Number(p4Part?.total) || bankP4Total || 15);
+  const p4Mastered = Math.min(p4Total, Math.max(0, Number(p4Part?.mastered) || 0));
+  const p4RescueGoal = Math.min(p4Total, 15);
+  const p4Done = p4RescueGoal > 0 && p4Mastered >= p4RescueGoal;
+  let targetReadingIdx = 0;
+  if (Array.isArray(report?.units)) {
+    const p4Units = report.units.filter((u) => u.part === 'p4');
+    const firstOpen = p4Units.find((u) => (u.mastered || 0) < (u.total || 0));
+    if (firstOpen && Number.isFinite(Number(firstOpen.action?.readingIdx))) {
+      targetReadingIdx = Number(firstOpen.action.readingIdx);
+    }
+  }
+
+  const p6Total = Math.max(1, Number(report?.totals?.p6ActiveTotal) || 5);
+  const p6Mastered = Math.min(
+    p6Total,
+    Math.max(clampInt(activeP6Count, 0, p6Total, 0), clampInt(report?.totals?.p6ActiveMastered, 0, p6Total, 0))
+  );
+  const p6Done = p6Mastered >= p6Total;
+
+  const p5Total = Math.max(1, Number(report?.totals?.p5ActiveTotal) || 24);
+  const p5Mastered = Math.min(
+    p5Total,
+    Math.max(clampInt(activeP5Count, 0, p5Total, 0), clampInt(report?.totals?.p5ActiveMastered, 0, p5Total, 0))
+  );
+  const p5Done = p5Mastered >= p5Total;
+
+  const bankP2Total = Array.isArray(bank?.part2) ? bank.part2.length : 0;
+  const bankP3Total = Array.isArray(bank?.part3) ? bank.part3.length : 0;
+  const p2Total = Math.max(0, Number(p2Part?.total) || bankP2Total || 98);
+  const p3Total = Math.max(0, Number(p3Part?.total) || bankP3Total || 117);
+  const p2Mastered = Math.min(p2Total, Math.max(0, Number(p2Part?.mastered) || 0));
+  const p3Mastered = Math.min(p3Total, Math.max(0, Number(p3Part?.mastered) || 0));
+  const p23Total = p2Total + p3Total;
+  const p23Mastered = p2Mastered + p3Mastered;
+
+  const hasCoreRem = core48hRemaining !== null && core48hRemaining !== undefined && Number.isFinite(Number(core48hRemaining));
+  const p23CoreRem = hasCoreRem ? Math.max(0, Math.trunc(Number(core48hRemaining))) : Math.max(0, p23Total - p23Mastered);
+  const p23CoreTot = hasCoreRem
+    ? Math.max(p23CoreRem, Number.isFinite(Number(core48hTotal)) && Number(core48hTotal) > 0 ? Math.trunc(Number(core48hTotal)) : 106)
+    : p23Total;
+  const p23CoreDone = Math.max(0, p23CoreTot - p23CoreRem);
+  const p23Done = p23CoreTot > 0 && p23CoreRem === 0;
+  const p2Cov = p2Total > 0 ? p2Mastered / p2Total : 1;
+  const p3Cov = p3Total > 0 ? p3Mastered / p3Total : 1;
+  const p23TargetPart = p3Cov <= p2Cov ? 'p3' : 'p2';
+
+  const mockCount = Math.max(
+    clampInt(examAttemptsCount, 0, 500, 0),
+    clampInt(report?.totals?.mockCount, 0, 500, 0)
+  );
+  const mockDone = mockCount >= 1;
+
+  return [
+    {
+      id: 'p4_reading',
+      title: p4Mastered > 0 ? 'Part IV 学术阅读冲刺' : 'Part IV 学术阅读破零',
+      ptsLabel: '30分',
+      progressText:
+        p4Total > p4RescueGoal
+          ? `${p4Mastered}/${p4Total} 题（先冲 ${p4RescueGoal} 题）`
+          : `${p4Mastered}/${p4Total} 题`,
+      estMins: p4Done ? 0 : Math.max(8, Math.min(30, Math.ceil(Math.max(1, p4RescueGoal - p4Mastered) * 1.7))),
+      done: p4Done,
+      action: { type: 'reading', readingIdx: targetReadingIdx, label: p4Mastered > 0 ? '继续阅读 →' : '去破零 →' },
+    },
+    {
+      id: 'p6_summary',
+      title: 'Part VI 摘要模板+4步组装',
+      ptsLabel: '15分',
+      progressText: `${p6Mastered}/${p6Total} 实战`,
+      estMins: p6Done ? 0 : Math.max(8, Math.min(25, (p6Total - p6Mastered) * 4)),
+      done: p6Done,
+      action: { type: 'workbench', tab: 'p6', secId: 'part6', label: p6Mastered > 0 ? '继续组装 →' : '去破零 →' },
+    },
+    {
+      id: 'p5_paraphrase',
+      title: 'Part V 24句核心替换改写',
+      ptsLabel: '15分',
+      progressText: `${p5Mastered}/${p5Total} 实战`,
+      estMins: p5Done ? 0 : Math.max(8, Math.min(35, Math.ceil((p5Total - p5Mastered) * 1.25))),
+      done: p5Done,
+      action: { type: 'workbench', tab: 'p5', secId: 'part5', label: p5Mastered > 0 ? '继续改写 →' : '去破零 →' },
+    },
+    {
+      id: 'p23_core48h',
+      title: 'Part II+III 48h高危提分',
+      ptsLabel: '25分',
+      progressText: hasCoreRem
+        ? `高危 ${p23CoreDone}/${p23CoreTot}（总 ${p23Mastered}/${p23Total}）`
+        : `${p23Mastered}/${p23Total} 题`,
+      estMins: p23Done ? 0 : Math.max(8, Math.min(40, Math.ceil(p23CoreRem * 0.38))),
+      done: p23Done,
+      action: {
+        type: 'drill',
+        part: p23TargetPart,
+        filter: 'core48h',
+        label: p23Mastered > 0 ? '刷48h高危 →' : '去破零 →',
+      },
+    },
+    {
+      id: 'mock_70',
+      title: '1套 70分全真限时模考',
+      ptsLabel: '70分摸底',
+      progressText: mockDone ? `已完成 ${mockCount} 套` : '0/1 套',
+      estMins: mockDone ? 0 : 45,
+      done: mockDone,
+      action: { type: 'mock', label: mockDone ? '再测一套 →' : '去模考 →' },
+    },
+  ];
+}
+
+/**
+ * Builds a balanced 5-minute weak-mix micro-sprint queue (Part I–III only for 1-screen mobile speed).
+ * Cures the "Part I Gravity Well" by capping mistakes (max 5/15, max 3 from any single part when
+ * other parts have untouched/weak items) and reserving >=6–8 slots for untouched/weak Part II & III,
+ * prioritizing uncertain items, Part I-mistake contagion overlaps, and 48h high-yield / crossPart >= 3.
  *
  * Deduplicates IDs across all buckets and caps at `size` (default 15).
  *
@@ -1143,6 +1314,9 @@ export function buildMicroSprintQueue({
   uncertainIds = [],
   unseenIds = [],
   crossPartMap = {},
+  contagionQids = null,
+  core48hIds = null,
+  core48hOnly = false,
   lookupQuestionById,
   shuffleFn = defaultShuffle,
   size = 15,
@@ -1152,61 +1326,224 @@ export function buildMicroSprintQueue({
 
   const shuffle = typeof shuffleFn === 'function' ? shuffleFn : defaultShuffle;
   const cpMap = crossPartMap && typeof crossPartMap === 'object' ? crossPartMap : {};
+  const contagionSet = toIdSet(contagionQids);
+  const core48hSet = toIdSet(core48hIds);
+  const restrictToCore = Boolean(core48hOnly) && core48hSet.size > 0;
+
+  const qCache = new Map();
+  const resolveQ = (qid) => {
+    if (!qid || /^r\d+_q\d+$/i.test(qid)) return null;
+    if (restrictToCore && !core48hSet.has(qid)) return null;
+    if (qCache.has(qid)) return qCache.get(qid);
+    const q = lookupQuestionById(qid);
+    const valid = q && ['p1', 'p2', 'p3'].includes(q.part) ? q : null;
+    qCache.set(qid, valid);
+    return valid;
+  };
+
+  const filterValid = (list) => {
+    const out = [];
+    const localSeen = new Set();
+    for (const id of toIdList(list)) {
+      if (localSeen.has(id)) continue;
+      if (resolveQ(id)) {
+        localSeen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  };
+
+  const validDue = filterValid(dueIds);
+  const validMistakes = filterValid(mistakeIds);
+  const validUncertain = filterValid(uncertainIds);
+  const validUnseen = filterValid(unseenIds);
+
+  // Determine which parts have weak/untouched candidates so we know whether to enforce anti-gravity-well caps
+  const availableParts = new Set();
+  for (const id of [...validMistakes, ...validUncertain, ...validUnseen]) {
+    const q = resolveQ(id);
+    if (q) availableParts.add(q.part);
+  }
+  const hasPart23Work =
+    validUncertain.some((id) => resolveQ(id)?.part !== 'p1') ||
+    validUnseen.some((id) => resolveQ(id)?.part !== 'p1') ||
+    validMistakes.some((id) => resolveQ(id)?.part !== 'p1');
+
   const seen = new Set();
   const queue = [];
+  const partCounts = { p1: 0, p2: 0, p3: 0 };
 
   const tryPush = (qid, sprintTag, sprintTagType) => {
-    if (queue.length >= cap) return;
-    if (!qid || seen.has(qid) || /^r\d+_q\d+$/i.test(qid)) return;
+    if (queue.length >= cap) return false;
+    if (!qid || seen.has(qid)) return false;
+    const q = resolveQ(qid);
+    if (!q) return false;
     seen.add(qid);
-    const q = lookupQuestionById(qid);
-    if (!q || !['p1', 'p2', 'p3'].includes(q.part)) return;
+    partCounts[q.part] = (partCounts[q.part] || 0) + 1;
     queue.push({
       ...q,
       id: q.id || qid,
       sprintTag,
       sprintTagType,
     });
+    return true;
   };
 
-  // Bucket 1: Due SRS (preserve overdue priority order)
-  for (const id of toIdList(dueIds)) {
-    if (queue.length >= cap) break;
-    tryPush(id, '⏰到期复习', 'due');
+  // --- Pass 1: Due SRS (preserve overdue order, cap Pass 1 so backlog doesn't starve unseen P2/P3) ---
+  const duePassCap = hasPart23Work ? Math.min(cap, Math.max(2, Math.floor(cap * 0.4))) : cap;
+  let dueAdded = 0;
+  for (const id of validDue) {
+    if (queue.length >= cap || dueAdded >= duePassCap) break;
+    if (tryPush(id, '⏰到期复习', 'due')) dueAdded += 1;
   }
 
-  // Bucket 2: Mistakes (preserve caller priority order, e.g. wrongCount desc)
-  for (const id of toIdList(mistakeIds)) {
-    if (queue.length >= cap) break;
-    tryPush(id, '✗高频错题', 'mistake');
+  // --- Pass 2: Mistakes with Anti-Gravity-Well Caps (max 5/15 total, max 3 from any single part) ---
+  if (queue.length < cap && validMistakes.length > 0) {
+    const mistakeCap = hasPart23Work ? Math.min(5, Math.max(1, Math.round(cap / 3))) : cap;
+    const multiPartAvailable = availableParts.size > 1;
+    const mistakePartCap = multiPartAvailable ? Math.min(3, Math.max(1, Math.floor(mistakeCap * 0.6))) : mistakeCap;
+
+    // Group mistakes by part while preserving caller priority (wrongCount desc) within each part
+    const byPart = { p1: [], p2: [], p3: [] };
+    const partOrder = [];
+    for (const id of validMistakes) {
+      if (seen.has(id)) continue;
+      const q = resolveQ(id);
+      if (!q) continue;
+      if (!byPart[q.part].length) partOrder.push(q.part);
+      byPart[q.part].push(id);
+    }
+
+    const mPartAdded = { p1: 0, p2: 0, p3: 0 };
+    let mAdded = 0;
+    let progressed = true;
+    while (queue.length < cap && mAdded < mistakeCap && progressed) {
+      progressed = false;
+      for (const part of partOrder) {
+        if (queue.length >= cap || mAdded >= mistakeCap) break;
+        if (mPartAdded[part] >= mistakePartCap) continue;
+        while (byPart[part].length > 0) {
+          const id = byPart[part].shift();
+          if (seen.has(id)) continue;
+          if (tryPush(id, '✗高频错题', 'mistake')) {
+            mPartAdded[part] += 1;
+            mAdded += 1;
+            progressed = true;
+            break;
+          }
+        }
+      }
+    }
   }
 
-  // Bucket 3: Uncertain (shuffle so cold retest order stays fresh)
+  // --- Pass 3: Uncertain (prioritize under-represented parts like P2/P3 first, shuffled within part) ---
+  if (queue.length < cap && validUncertain.length > 0) {
+    const uncPassCap = hasPart23Work ? Math.min(cap - queue.length, Math.max(2, Math.round(cap * 0.27))) : cap - queue.length;
+    const uncByPart = { p1: [], p2: [], p3: [] };
+    for (const id of validUncertain) {
+      if (seen.has(id)) continue;
+      const q = resolveQ(id);
+      if (q) uncByPart[q.part].push(id);
+    }
+    for (const p of ['p1', 'p2', 'p3']) uncByPart[p] = shuffle(uncByPart[p]);
+
+    let uncAdded = 0;
+    while (queue.length < cap && uncAdded < uncPassCap) {
+      const nonEmpty = ['p2', 'p3', 'p1'].filter((p) => uncByPart[p].length > 0);
+      if (!nonEmpty.length) break;
+      nonEmpty.sort((a, b) => (partCounts[a] || 0) - (partCounts[b] || 0));
+      const chosenPart = nonEmpty[0];
+      const id = uncByPart[chosenPart].shift();
+      if (tryPush(id, '🎲蒙对复测', 'uncertain')) uncAdded += 1;
+    }
+  }
+
+  // --- Pass 4: Unseen High-ROI (balances P2 & P3, prioritizes P1-mistake contagion & core48h/crossPart>=3) ---
+  if (queue.length < cap && validUnseen.length > 0) {
+    const classifyUnseen = (id) => {
+      const score = Number(cpMap[id]?.score) || 0;
+      const isContagion = contagionSet.has(id);
+      const isCore = core48hSet.has(id);
+      if (isContagion && (isCore || score >= 3)) {
+        return { tier: 4, tag: '⚠️错词跨卷', tagType: 'contagion' };
+      }
+      if (isContagion) {
+        return { tier: 3, tag: '⚠️错词跨卷', tagType: 'contagion' };
+      }
+      if (isCore || score >= 3) {
+        return { tier: 2, tag: '🔥跨卷母词', tagType: 'super' };
+      }
+      if (score >= 2) {
+        return { tier: 1, tag: '🆕高优新题', tagType: 'new' };
+      }
+      return { tier: 0, tag: '🆕新题', tagType: 'new' };
+    };
+
+    const unseenByPart = { p1: [], p2: [], p3: [] };
+    for (const id of validUnseen) {
+      if (seen.has(id)) continue;
+      const q = resolveQ(id);
+      if (!q) continue;
+      const info = classifyUnseen(id);
+      unseenByPart[q.part].push({ id, ...info });
+    }
+
+    // Sort each part by tier desc with shuffled order inside equal tiers
+    for (const part of ['p1', 'p2', 'p3']) {
+      const byTier = new Map();
+      for (const entry of unseenByPart[part]) {
+        if (!byTier.has(entry.tier)) byTier.set(entry.tier, []);
+        byTier.get(entry.tier).push(entry);
+      }
+      const ordered = [];
+      for (const t of Array.from(byTier.keys()).sort((a, b) => b - a)) {
+        ordered.push(...shuffle(byTier.get(t)));
+      }
+      unseenByPart[part] = ordered;
+    }
+
+    const partTiePref = { p3: 0, p2: 1, p1: 2 };
+    while (queue.length < cap) {
+      const nonEmpty = ['p3', 'p2', 'p1'].filter((p) => unseenByPart[p].length > 0);
+      if (!nonEmpty.length) break;
+      // Pick part with fewest items in queue so far (tie-break: higher top tier, then P3 > P2 > P1)
+      nonEmpty.sort((a, b) => {
+        const diff = (partCounts[a] || 0) - (partCounts[b] || 0);
+        if (diff !== 0) return diff;
+        const tierDiff = (unseenByPart[b][0]?.tier || 0) - (unseenByPart[a][0]?.tier || 0);
+        if (tierDiff !== 0) return tierDiff;
+        return partTiePref[a] - partTiePref[b];
+      });
+      const chosenPart = nonEmpty[0];
+      const next = unseenByPart[chosenPart].shift();
+      if (next) tryPush(next.id, next.tag, next.tagType);
+    }
+  }
+
+  // --- Pass 5: Overflow Top-Up (when other parts are exhausted, relax caps so queue stays full) ---
   if (queue.length < cap) {
-    for (const id of shuffle(toIdList(uncertainIds))) {
+    for (const id of validDue) {
+      if (queue.length >= cap) break;
+      tryPush(id, '⏰到期复习', 'due');
+    }
+  }
+  if (queue.length < cap) {
+    for (const id of validMistakes) {
+      if (queue.length >= cap) break;
+      tryPush(id, '✗高频错题', 'mistake');
+    }
+  }
+  if (queue.length < cap) {
+    for (const id of shuffle(validUncertain)) {
       if (queue.length >= cap) break;
       tryPush(id, '🎲蒙对复测', 'uncertain');
     }
   }
-
-  // Bucket 4: Unseen sorted by descending crossPartMap[id]?.score (jitter within equal scores)
-  if (queue.length < cap) {
-    const scoreBuckets = new Map();
-    for (const id of toIdList(unseenIds)) {
-      if (!id || seen.has(id) || /^r\d+_q\d+$/i.test(id)) continue;
-      const score = Number(cpMap[id]?.score) || 0;
-      if (!scoreBuckets.has(score)) scoreBuckets.set(score, []);
-      scoreBuckets.get(score).push(id);
-    }
-    const sortedScores = Array.from(scoreBuckets.keys()).sort((a, b) => b - a);
-    for (const score of sortedScores) {
+  if (queue.length < cap && restrictToCore) {
+    for (const id of shuffle(Array.from(core48hSet))) {
       if (queue.length >= cap) break;
-      const tag = score >= 3 ? '🔥跨卷母词' : '🆕新题';
-      const tagType = score >= 3 ? 'super' : 'new';
-      for (const id of shuffle(scoreBuckets.get(score))) {
-        if (queue.length >= cap) break;
-        tryPush(id, tag, tagType);
-      }
+      tryPush(id, '🔥48h核心', 'super');
     }
   }
 
